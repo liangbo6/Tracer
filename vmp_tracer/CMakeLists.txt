@@ -8,7 +8,6 @@ add_library(vmtracer STATIC
     jit_compiler.cpp
     execution_engine.cpp
     smc_handler.cpp
-    loop_skipper.cpp
     pe_loader.cpp
     native_bridge.cpp
 )

@@ -10,7 +10,6 @@ class VirtualMemory;
 using TraceletFunc = void (*)(VirtualCPU*);
 
 class JITCompiler;
-class LoopSkipper;
 class NativeBridge;
 
 #include "decoder.h"
@@ -58,7 +57,6 @@ private:
     void InvalidateBlocksOnPage(uint64_t page_addr);
 
     JITCompiler* jit_;
-    LoopSkipper* skipper_;
     NativeBridge* bridge_;
     std::unordered_map<uint64_t, CachedBlock> cache_;
     bool tracing_;

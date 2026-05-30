@@ -2,7 +2,6 @@
 #include "jit_compiler.h"
 #include "virtual_cpu.h"
 #include "virtual_memory.h"
-#include "loop_skipper.h"
 #include "native_bridge.h"
 #include "trace_callback.h"
 #include <cstring>
@@ -11,13 +10,12 @@
 
 
 ExecutionEngine::ExecutionEngine()
-    : jit_(new JITCompiler()), skipper_(new LoopSkipper()),
+    : jit_(new JITCompiler()),
       bridge_(new NativeBridge()), tracing_(false),
       code_base_(0), code_end_(0) {}
 
 ExecutionEngine::~ExecutionEngine() {
     delete jit_;
-    delete skipper_;
     delete bridge_;
 }
 
@@ -29,15 +27,6 @@ void ExecutionEngine::SetCodeRange(uint64_t base, uint64_t end) {
 
 size_t ExecutionEngine::GetCompiledCount() const {
     return jit_->GetCompiledCount();
-}
-
-void ExecutionEngine::SetLoopThreshold(size_t t) {
-    delete skipper_;
-    skipper_ = new LoopSkipper(t);
-}
-
-size_t ExecutionEngine::GetLoopSkippedCount() const {
-    return skipper_->GetSkippedCount();
 }
 
 void ExecutionEngine::SetTracing(bool enabled) {
