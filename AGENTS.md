@@ -90,51 +90,124 @@ Implemented in `trace_writer.h/cpp` via `FormatTraceLine(rip, instr_text, cpu)`.
 - Implement phases sequentially; each phase needs a test before moving on
 - First milestone: trace a simple non-VMProtect x64 function and verify register state
 
-## Commands
+## CLI 使用（快速上手）
 
-- Build: `cmake -B build` then `cmake --build build --config Release`
-- Test (all 25): `build\test_x64\Release\test_x64.exe`
-- IDA Pro: connected via MCP, available for static analysis of VMP samples
+```
+build\test_x64\Release\test_x64.exe <pe路径> [入口RVA(十六进制)]
+```
 
-## Usage
+**示例** — 追踪 `hello_world_64.exe` 从 `main()` 函数开始：
+```
+build\test_x64\Release\test_x64.exe test_x64/hello_world_64.exe 0x1070
+```
 
-### Quick start — trace a PE from its `main()` function
+输出到 stdout，每行一条基本块，格式见下方「Trace 输出格式」。
+
+## 构建与测试
+
+```bash
+cmake -B build                          # 配置
+cmake --build build --config Release    # 编译（Release）
+build\test_x64\Release\test_x64.exe     # 运行全部 25 个测试
+```
+
+## Trace 输出格式
+
+每行 = 一个基本块执行的 CPU 状态快照：
+
+```
+RIP(16位十六进制)    反汇编指令  ;eflags=...,rax=...,rcx=...,...r15=...
+```
+
+**寄存器顺序**（MS x64 调用约定优先级）：
+
+| 顺序 | 寄存器 | 说明 |
+|------|--------|------|
+| 1 | eflags | CPU 标志位 |
+| 2-5 | rax, rcx, rdx, r8, r9 | 返回值 + 前 4 个参数 |
+| 6 | rsp | 栈指针 |
+| 7 | rbp | 帧指针 |
+| 8-10 | rbx, rsi, rdi | 被调用者保存（非易失） |
+| 11-12 | r10, r11 | 调用者保存（易失） |
+| 13-17 | r12, r13, r14, r15 | 被调用者保存 |
+
+**注意**：
+- 输出中包含 DLL 外部调用的副作用输出（如 `puts` 打印的文本会出现在 trace 中间）
+- `call [rip+offset]` 表示通过 IAT 的间接调用，目标由 NativeBridge 在真实 CPU 上执行
+- 当返回地址为 0（sentinel）时 trace 终止
+
+## C++ API 参考
+
+### 快速代码示例
 
 ```cpp
+#include "pe_loader.h"
+#include "execution_engine.h"
+#include "virtual_cpu.h"
+
 PELoader pe;
 pe.Load("target.exe");
 
 ExecutionEngine engine;
-engine.SetTracing(true);
-engine.SetCodeRange(pe.GetActualBase(), pe.GetActualBase() + 0x10000);
+engine.SetTracing(true);                              // 启用 trace 输出
+engine.SetCodeRange(pe.GetActualBase(), ...);          // 设定代码范围
 
 VirtualCPU cpu;
-VirtualCPU_Init(&cpu, 8192);
-cpu.rip = pe.GetActualBase() + 0x1070;  // main() RVA
+VirtualCPU_Init(&cpu, 65536);                          // 64KB 模拟栈
+cpu.rip = pe.GetActualBase() + 0x1070;                // 起始地址
 cpu.regs[VCPU_RSP] = (uint64_t)cpu.stack_base + cpu.stack_size - 8;
-*(uint64_t*)cpu.regs[VCPU_RSP] = 0;     // sentinel return
+*(uint64_t*)cpu.regs[VCPU_RSP] = 0;                   // sentinel 返回地址
 
-engine.ExecutePE(&cpu);
+engine.ExecutePE(&cpu);                                // 开始执行 + trace
+VirtualCPU_Cleanup(&cpu);
+
+printf("RAX = 0x%llx\n", (unsigned long long)cpu.regs[VCPU_RAX]);
 ```
 
-### Step by step
+### 关键类
 
-1. **Build** — `cmake -B build && cmake --build build --config Release`
-2. **Run tests** — `build\test_x64\Release\test_x64.exe`
-3. **Trace an x64 PE binary** — use `PELoader` + `ExecutionEngine::ExecutePE()` (see above)
-4. **Output** — per-basic-block trace lines to stdout:
-   ```
-   RIP(016llX)    INSTR_TEXT  ;eflags=...,rax=...,rcx=...,rdx=...,r8=...,r9=...,rsp=...,rbp=...,rbx=...,rsi=...,rdi=...,r10=...,r11=...,r12=...,r13=...,r14=...,r15=...
-   ```
-5. **External calls** (DLL imports) are routed through `NativeBridge`, which JIT-compiles a trampoline that:
-   - Loads VirtualCPU's registers onto the real CPU
-   - Calls the real DLL function
-   - Writes modified registers and flags back
-   - Pops the simulated return address from the virtual stack
+| 类 | 头文件 | 用途 |
+|------|----------|---------|
+| `PELoader` | `pe_loader.h` | PE32+ 解析、VirtualAlloc 映射、导入解析、重定位修复 |
+| `ExecutionEngine` | `execution_engine.h` | 主循环：JIT 缓存 / 解码 / 编译 / 执行 + NativeBridge 调度 |
+| `JITCompiler` | `jit_compiler.h` | AsmJit 代码生成，编译基本块 → `TraceletFunc` |
+| `NativeBridge` | `native_bridge.h` | 外部 DLL 调用的 JIT trampoline |
+| `VirtualCPU` | `virtual_cpu.h` | 堆上的 CPU 状态：16 个通用寄存器、RIP、FLAGS、模拟栈 |
+| `LoopSkipper` | `loop_skipper.h` | 检测后向跳转循环，超过阈值后跳过 |
+| `VirtualMemory` | `virtual_memory.h` | 分页式虚拟内存（用于 SMC） |
 
-### Tracing a VMProtect-protected binary
+### `ExecutionEngine` 关键方法
 
-1. Load the .vmp.exe with `PELoader` (same as native PE)
-2. Set `cpu->rip` to the OEP (original entry point, unpacked)
-3. `ExecutionEngine::ExecutePE()` handles internal VM code via JIT + external helpers via NativeBridge
-4. The trace output allows offline analysis of the VM's virtual instruction handlers and dispatcher loop
+```cpp
+// 追踪 PE（需先调用 SetCodeRange）
+bool ExecutePE(VirtualCPU* cpu);
+
+// 追踪原始字节码（内置代码缓冲区）
+bool Execute(VirtualCPU* cpu, const uint8_t* code, size_t code_size, uint64_t base_addr);
+
+// 设置/获取选项
+void SetTracing(bool enabled);               // 启用 trace 输出到 stdout
+void SetCodeRange(uint64_t base, uint64_t end); // 设定 PE 代码范围
+void SetLoopThreshold(size_t t);             // 循环跳过阈值（默认 1000）
+
+// 统计数据
+size_t GetCacheSize() const;                 // 缓存的 JIT 基本块数
+size_t GetCompiledCount() const;             // JIT 编译次数
+size_t GetLoopSkippedCount() const;          // 跳过的循环次数
+```
+
+### 追踪 VMProtect 保护的程序
+
+1. 用 `PELoader` 加载 `.vmp.exe`（与原生 PE 相同）
+2. 将 `cpu->rip` 设置为 OEP（解包后的原始入口点）
+3. `ExecutePE()` 自动处理内部 VM 代码（JIT）和外部 helper 调用（NativeBridge）
+4. Trace 输出可用于离线分析 VM 的虚拟指令处理器和分发器循环
+
+## 常见问题
+
+| 问题 | 解决 |
+|------|--------|
+| 构建时 C4819 警告 | 添加 cmake 标志：`/p:CMAKE_CXX_FLAGS_DEBUG="/utf-8"` |
+| CRT 堆损坏崩溃 | 在 `main()` 开头调用 `setvbuf(stdout, NULL, _IONBF, 0)` |
+| 追踪提前终止 | 检查 `entry_rva` 是否正确；确认 PE 映射到了期望的基地址 |
+| DLL 调用崩溃 | 确认导入表已正确解析；依赖的 DLL 必须可在系统 PATH 中找到 |

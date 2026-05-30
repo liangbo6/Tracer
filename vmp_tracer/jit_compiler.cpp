@@ -16,50 +16,72 @@ static Mem VReg(int idx) {
     return qword_ptr(rcx, static_cast<int>(idx * 8));
 }
 
+static x86::Gp PickReg(const x86::Gp& reg, int bytes) {
+    if (bytes <= 1) return reg.r8();
+    if (bytes <= 2) return reg.r16();
+    if (bytes <= 4) return reg.r32();
+    return reg.r64();
+}
+
 static void EmitMovRegReg(Assembler& a, int dst_idx, int src_idx) {
     a.mov(rax, VReg(src_idx));
     a.mov(VReg(dst_idx), rax);
 }
 
-static void EmitAddRegReg(Assembler& a, int dst_idx, int src_idx) {
+static void EmitAddRegReg(Assembler& a, int dst_idx, int src_idx, int size) {
     a.mov(rax, VReg(dst_idx));
-    a.add(rax, VReg(src_idx));
+    auto rd = PickReg(rax, size);
+    a.mov(rdx, VReg(src_idx));
+    auto rs = PickReg(rdx, size);
+    a.add(rd, rs);
     a.mov(VReg(dst_idx), rax);
     a.pushfq();
     a.pop(rax);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
 }
 
-static void EmitSubRegReg(Assembler& a, int dst_idx, int src_idx) {
+static void EmitSubRegReg(Assembler& a, int dst_idx, int src_idx, int size) {
     a.mov(rax, VReg(dst_idx));
-    a.sub(rax, VReg(src_idx));
+    auto rd = PickReg(rax, size);
+    a.mov(rdx, VReg(src_idx));
+    auto rs = PickReg(rdx, size);
+    a.sub(rd, rs);
     a.mov(VReg(dst_idx), rax);
     a.pushfq();
     a.pop(rax);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
 }
 
-static void EmitXorRegReg(Assembler& a, int dst_idx, int src_idx) {
+static void EmitXorRegReg(Assembler& a, int dst_idx, int src_idx, int size) {
     a.mov(rax, VReg(dst_idx));
-    a.xor_(rax, VReg(src_idx));
+    auto rd = PickReg(rax, size);
+    a.mov(rdx, VReg(src_idx));
+    auto rs = PickReg(rdx, size);
+    a.xor_(rd, rs);
     a.mov(VReg(dst_idx), rax);
     a.pushfq();
     a.pop(rax);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
 }
 
-static void EmitAndRegReg(Assembler& a, int dst_idx, int src_idx) {
+static void EmitAndRegReg(Assembler& a, int dst_idx, int src_idx, int size) {
     a.mov(rax, VReg(dst_idx));
-    a.and_(rax, VReg(src_idx));
+    auto rd = PickReg(rax, size);
+    a.mov(rdx, VReg(src_idx));
+    auto rs = PickReg(rdx, size);
+    a.and_(rd, rs);
     a.mov(VReg(dst_idx), rax);
     a.pushfq();
     a.pop(rax);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
 }
 
-static void EmitOrRegReg(Assembler& a, int dst_idx, int src_idx) {
+static void EmitOrRegReg(Assembler& a, int dst_idx, int src_idx, int size) {
     a.mov(rax, VReg(dst_idx));
-    a.or_(rax, VReg(src_idx));
+    auto rd = PickReg(rax, size);
+    a.mov(rdx, VReg(src_idx));
+    auto rs = PickReg(rdx, size);
+    a.or_(rd, rs);
     a.mov(VReg(dst_idx), rax);
     a.pushfq();
     a.pop(rax);
@@ -248,56 +270,63 @@ static void EmitTestMemReg(Assembler& a, int reg_idx, const DecodedInstr& instr)
 }
 
 // Binary ops with immediate
-static void EmitAddRegImm(Assembler& a, int dst_reg, uint64_t imm) {
+static void EmitAddRegImm(Assembler& a, int dst_reg, uint64_t imm, int size) {
     a.mov(rax, VReg(dst_reg));
-    a.add(rax, imm);
+    auto rd = PickReg(rax, size);
+    a.add(rd, imm);
     a.mov(VReg(dst_reg), rax);
     a.pushfq(); a.pop(rax);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
 }
 
-static void EmitSubRegImm(Assembler& a, int dst_reg, uint64_t imm) {
+static void EmitSubRegImm(Assembler& a, int dst_reg, uint64_t imm, int size) {
     a.mov(rax, VReg(dst_reg));
-    a.sub(rax, imm);
+    auto rd = PickReg(rax, size);
+    a.sub(rd, imm);
     a.mov(VReg(dst_reg), rax);
     a.pushfq(); a.pop(rax);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
 }
 
-static void EmitXorRegImm(Assembler& a, int dst_reg, uint64_t imm) {
+static void EmitXorRegImm(Assembler& a, int dst_reg, uint64_t imm, int size) {
     a.mov(rax, VReg(dst_reg));
-    a.xor_(rax, imm);
+    auto rd = PickReg(rax, size);
+    a.xor_(rd, imm);
     a.mov(VReg(dst_reg), rax);
     a.pushfq(); a.pop(rax);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
 }
 
-static void EmitAndRegImm(Assembler& a, int dst_reg, uint64_t imm) {
+static void EmitAndRegImm(Assembler& a, int dst_reg, uint64_t imm, int size) {
     a.mov(rax, VReg(dst_reg));
-    a.and_(rax, imm);
+    auto rd = PickReg(rax, size);
+    a.and_(rd, imm);
     a.mov(VReg(dst_reg), rax);
     a.pushfq(); a.pop(rax);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
 }
 
-static void EmitOrRegImm(Assembler& a, int dst_reg, uint64_t imm) {
+static void EmitOrRegImm(Assembler& a, int dst_reg, uint64_t imm, int size) {
     a.mov(rax, VReg(dst_reg));
-    a.or_(rax, imm);
+    auto rd = PickReg(rax, size);
+    a.or_(rd, imm);
     a.mov(VReg(dst_reg), rax);
     a.pushfq(); a.pop(rax);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
 }
 
-static void EmitCmpRegImm(Assembler& a, int dst_reg, uint64_t imm) {
+static void EmitCmpRegImm(Assembler& a, int dst_reg, uint64_t imm, int size) {
     a.mov(rax, VReg(dst_reg));
-    a.sub(rax, imm);
+    auto rd = PickReg(rax, size);
+    a.sub(rd, imm);
     a.pushfq(); a.pop(rax);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
 }
 
-static void EmitTestRegImm(Assembler& a, int dst_reg, uint64_t imm) {
+static void EmitTestRegImm(Assembler& a, int dst_reg, uint64_t imm, int size) {
     a.mov(rax, VReg(dst_reg));
-    a.and_(rax, imm);
+    auto rd = PickReg(rax, size);
+    a.and_(rd, imm);
     a.pushfq(); a.pop(rax);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
 }
@@ -374,10 +403,20 @@ static void EmitRet(Assembler& a) {
     a.ret();
 }
 
-static void EmitIncReg(Assembler& a, int reg_idx) {
+static void EmitIncReg(Assembler& a, int reg_idx, int size) {
     a.mov(rdx, ptr(rcx, static_cast<int>(kFlagsOffset)));
     a.mov(rax, VReg(reg_idx));
-    a.add(rax, 1);
+    
+    if (size == 1) {
+        a.add(al, 1);
+    } else if (size == 2) {
+        a.add(ax, 1);
+    } else if (size == 4) {
+        a.add(eax, 1);
+    } else {
+        a.add(rax, 1);
+    }
+    
     a.mov(VReg(reg_idx), rax);
     a.pushfq();
     a.pop(rax);
@@ -387,10 +426,20 @@ static void EmitIncReg(Assembler& a, int reg_idx) {
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
 }
 
-static void EmitDecReg(Assembler& a, int reg_idx) {
+static void EmitDecReg(Assembler& a, int reg_idx, int size) {
     a.mov(rdx, ptr(rcx, static_cast<int>(kFlagsOffset)));
     a.mov(rax, VReg(reg_idx));
-    a.sub(rax, 1);
+    
+    if (size == 1) {
+        a.sub(al, 1);
+    } else if (size == 2) {
+        a.sub(ax, 1);
+    } else if (size == 4) {
+        a.sub(eax, 1);
+    } else {
+        a.sub(rax, 1);
+    }
+    
     a.mov(VReg(reg_idx), rax);
     a.pushfq();
     a.pop(rax);
@@ -433,20 +482,297 @@ static void EmitNop(Assembler& a) {
     a.nop();
 }
 
-static void EmitCmpRegReg(Assembler& a, int dst_idx, int src_idx) {
+static void EmitCmpRegReg(Assembler& a, int dst_idx, int src_idx, int size) {
     a.mov(rax, VReg(dst_idx));
-    a.sub(rax, VReg(src_idx));
+    auto rd = PickReg(rax, size);
+    a.mov(rdx, VReg(src_idx));
+    auto rs = PickReg(rdx, size);
+    a.sub(rd, rs);
     a.pushfq();
     a.pop(rax);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
 }
 
-static void EmitTestRegReg(Assembler& a, int dst_idx, int src_idx) {
+static void EmitTestRegReg(Assembler& a, int dst_idx, int src_idx, int size) {
     a.mov(rax, VReg(dst_idx));
-    a.and_(rax, VReg(src_idx));
+    auto rd = PickReg(rax, size);
+    a.mov(rdx, VReg(src_idx));
+    auto rs = PickReg(rdx, size);
+    a.and_(rd, rs);
     a.pushfq();
     a.pop(rax);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
+}
+
+// ============================================================================
+// VMP instruction handlers (obfuscation support)
+// ============================================================================
+
+static void EmitPushfq(Assembler& a) {
+    a.mov(rdx, VReg(VCPU_RSP));
+    a.sub(rdx, 8);
+    a.mov(VReg(VCPU_RSP), rdx);
+    a.mov(rax, ptr(rcx, static_cast<int>(kFlagsOffset)));
+    a.mov(qword_ptr(rdx), rax);
+}
+
+static void EmitPopfq(Assembler& a) {
+    a.mov(rdx, VReg(VCPU_RSP));
+    a.mov(rax, qword_ptr(rdx));
+    a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
+    a.add(rdx, 8);
+    a.mov(VReg(VCPU_RSP), rdx);
+}
+
+static void EmitStc(Assembler& a) {
+    a.mov(rax, ptr(rcx, static_cast<int>(kFlagsOffset)));
+    a.or_(rax, 1);
+    a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
+}
+
+static void EmitClc(Assembler& a) {
+    a.mov(rax, ptr(rcx, static_cast<int>(kFlagsOffset)));
+    a.and_(rax, ~1ULL);
+    a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
+}
+
+static void EmitCmc(Assembler& a) {
+    a.mov(rax, ptr(rcx, static_cast<int>(kFlagsOffset)));
+    a.xor_(rax, 1);
+    a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
+}
+
+static void EmitNegReg(Assembler& a, int reg_idx, int size) {
+    a.mov(rax, VReg(reg_idx));
+    auto r = PickReg(rax, size);
+    a.neg(r);
+    a.mov(VReg(reg_idx), rax);
+    a.pushfq(); a.pop(rax);
+    a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
+}
+
+static void EmitNotReg(Assembler& a, int reg_idx, int size) {
+    a.mov(rax, VReg(reg_idx));
+    auto r = PickReg(rax, size);
+    a.not_(r);
+    a.mov(VReg(reg_idx), rax);
+}
+
+static void EmitBswapReg(Assembler& a, int reg_idx, int size) {
+    a.mov(rax, VReg(reg_idx));
+    if (size == 4) {
+        a.bswap(eax);
+    } else {
+        a.bswap(rax);
+    }
+    a.mov(VReg(reg_idx), rax);
+}
+
+static void EmitCwd(Assembler& a) {
+    a.mov(rax, VReg(VCPU_RAX));
+    a.cqo();
+    a.mov(VReg(VCPU_RDX), rdx);
+}
+
+static void EmitMovsxdRegReg(Assembler& a, int dst_idx, int src_idx) {
+    a.movsxd(rax, dword_ptr(rcx, src_idx * 8));
+    a.mov(VReg(dst_idx), rax);
+}
+
+static void EmitMovsxRegReg(Assembler& a, int dst_idx, int src_idx, int src_size) {
+    a.mov(rax, VReg(src_idx));
+    auto r = PickReg(rax, src_size);
+    a.movsx(rax, r);
+    a.mov(VReg(dst_idx), rax);
+}
+
+static void EmitMovzxRegReg(Assembler& a, int dst_idx, int src_idx, int src_size) {
+    a.mov(rax, VReg(src_idx));
+    auto r = PickReg(rax, src_size);
+    a.movzx(rax, r);
+    a.mov(VReg(dst_idx), rax);
+}
+
+static void EmitMovsxRegMem(Assembler& a, int dst_idx, const DecodedInstr& instr, int src_size) {
+    EmitComputeAddress(a, instr);
+    if (src_size <= 1)
+        a.movsx(rax, byte_ptr(rdx));
+    else if (src_size <= 2)
+        a.movsx(rax, word_ptr(rdx));
+    else
+        a.movsxd(rax, dword_ptr(rdx));
+    a.mov(VReg(dst_idx), rax);
+}
+
+static void EmitMovzxRegMem(Assembler& a, int dst_idx, const DecodedInstr& instr, int src_size) {
+    EmitComputeAddress(a, instr);
+    if (src_size <= 1)
+        a.movzx(rax, byte_ptr(rdx));
+    else if (src_size <= 2)
+        a.movzx(rax, word_ptr(rdx));
+    else
+        a.mov(rax, dword_ptr(rdx));
+    a.mov(VReg(dst_idx), rax);
+}
+
+enum ShiftOp { kShl, kShr, kSar, kRor, kRol, kRcr };
+
+static void EmitShiftCl(Assembler& a, ShiftOp op, int reg_idx, int size) {
+    a.mov(rax, VReg(reg_idx));
+    auto r = PickReg(rax, size);
+    switch (op) {
+        case kShl: a.shl(r, cl); break;
+        case kShr: a.shr(r, cl); break;
+        case kSar: a.sar(r, cl); break;
+        case kRor: a.ror(r, cl); break;
+        case kRol: a.rol(r, cl); break;
+        case kRcr: a.rcr(r, cl); break;
+    }
+    a.mov(VReg(reg_idx), rax);
+    a.pushfq(); a.pop(rax);
+    a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
+}
+
+static void EmitShiftImm(Assembler& a, ShiftOp op, int reg_idx, uint64_t imm, int size) {
+    a.mov(rax, VReg(reg_idx));
+    auto r = PickReg(rax, size);
+    uint32_t shift = static_cast<uint32_t>(imm & 0x1F);
+    switch (op) {
+        case kShl: a.shl(r, shift); break;
+        case kShr: a.shr(r, shift); break;
+        case kSar: a.sar(r, shift); break;
+        case kRor: a.ror(r, shift); break;
+        case kRol: a.rol(r, shift); break;
+        case kRcr: a.rcr(r, shift); break;
+    }
+    a.mov(VReg(reg_idx), rax);
+    a.pushfq(); a.pop(rax);
+    a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
+}
+
+static void EmitSbbRegReg(Assembler& a, int dst_idx, int src_idx) {
+    a.mov(rax, ptr(rcx, static_cast<int>(kFlagsOffset)));
+    a.push(rax);
+    a.popfq();
+    a.mov(rax, VReg(dst_idx));
+    a.sbb(rax, VReg(src_idx));
+    a.mov(VReg(dst_idx), rax);
+    a.pushfq(); a.pop(rax);
+    a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
+}
+
+static void EmitAdcRegReg(Assembler& a, int dst_idx, int src_idx) {
+    a.mov(rax, ptr(rcx, static_cast<int>(kFlagsOffset)));
+    a.push(rax);
+    a.popfq();
+    a.mov(rax, VReg(dst_idx));
+    a.adc(rax, VReg(src_idx));
+    a.mov(VReg(dst_idx), rax);
+    a.pushfq(); a.pop(rax);
+    a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
+}
+
+static void EmitSbbRegImm(Assembler& a, int dst_idx, uint64_t imm) {
+    a.mov(rax, ptr(rcx, static_cast<int>(kFlagsOffset)));
+    a.push(rax);
+    a.popfq();
+    a.mov(rax, VReg(dst_idx));
+    a.sbb(rax, imm);
+    a.mov(VReg(dst_idx), rax);
+    a.pushfq(); a.pop(rax);
+    a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
+}
+
+static void EmitAdcRegImm(Assembler& a, int dst_idx, uint64_t imm) {
+    a.mov(rax, ptr(rcx, static_cast<int>(kFlagsOffset)));
+    a.push(rax);
+    a.popfq();
+    a.mov(rax, VReg(dst_idx));
+    a.adc(rax, imm);
+    a.mov(VReg(dst_idx), rax);
+    a.pushfq(); a.pop(rax);
+    a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
+}
+
+enum BitOp { kBt, kBts, kBtr, kBtc };
+
+static void EmitBitOpRegReg(Assembler& a, BitOp op, int dst_idx, int bit_idx, int dst_size) {
+    a.mov(rax, VReg(dst_idx));
+    auto rd = PickReg(rax, dst_size);
+    a.mov(rdx, VReg(bit_idx));
+    int bit_size = (dst_size <= 2) ? dst_size : 8;
+    auto rb = PickReg(rdx, bit_size);
+    switch (op) {
+        case kBt:  a.bt(rd, rb); break;
+        case kBts: a.bts(rd, rb); break;
+        case kBtr: a.btr(rd, rb); break;
+        case kBtc: a.btc(rd, rb); break;
+    }
+    if (op != kBt) a.mov(VReg(dst_idx), rax);
+    a.pushfq(); a.pop(rax);
+    a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
+}
+
+static void EmitBitOpRegImm(Assembler& a, BitOp op, int dst_idx, uint64_t imm, int dst_size) {
+    a.mov(rax, VReg(dst_idx));
+    auto rd = PickReg(rax, dst_size);
+    uint32_t bit = static_cast<uint32_t>(imm);
+    switch (op) {
+        case kBt:  a.bt(rd, bit); break;
+        case kBts: a.bts(rd, bit); break;
+        case kBtr: a.btr(rd, bit); break;
+        case kBtc: a.btc(rd, bit); break;
+    }
+    if (op != kBt) a.mov(VReg(dst_idx), rax);
+    a.pushfq(); a.pop(rax);
+    a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
+}
+
+static void EmitXaddRegReg(Assembler& a, int dst_idx, int src_idx, int size) {
+    a.mov(rax, VReg(dst_idx));
+    auto rd = PickReg(rax, size);
+    a.mov(rdx, VReg(src_idx));
+    auto rs = PickReg(rdx, size);
+    a.xadd(rd, rs);
+    // After xadd: rax = original src, rdx = original dst + original src
+    if (dst_idx == src_idx) {
+        a.mov(VReg(dst_idx), rdx);
+    } else {
+        a.mov(VReg(dst_idx), rax);
+        a.mov(VReg(src_idx), rdx);
+    }
+    a.pushfq(); a.pop(rax);
+    a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
+}
+
+static void EmitBsfRegReg(Assembler& a, int dst_idx, int src_idx, int size) {
+    a.mov(rax, VReg(src_idx));
+    auto rs = PickReg(rax, size);
+    a.xor_(edx, edx);
+    a.bsf(rdx, rs);
+    a.mov(VReg(dst_idx), rdx);
+    a.pushfq(); a.pop(rax);
+    a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
+}
+
+static void EmitBsrRegReg(Assembler& a, int dst_idx, int src_idx, int size) {
+    a.mov(rax, VReg(src_idx));
+    auto rs = PickReg(rax, size);
+    a.xor_(edx, edx);
+    a.bsr(rdx, rs);
+    a.mov(VReg(dst_idx), rdx);
+    a.pushfq(); a.pop(rax);
+    a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
+}
+
+static void EmitXchgRegReg(Assembler& a, int dst_idx, int src_idx, int size) {
+    a.mov(rax, VReg(dst_idx));
+    a.mov(rdx, VReg(src_idx));
+    auto rd = PickReg(rax, size);
+    auto rs = PickReg(rdx, size);
+    a.xchg(rd, rs);
+    a.mov(VReg(dst_idx), rax);
+    a.mov(VReg(src_idx), rdx);
 }
 
 static void EmitEndBlock(Assembler& a, uint64_t next_rip) {
@@ -581,10 +907,11 @@ TraceletFunc JITCompiler::Compile(const std::vector<DecodedInstr>& block, uint64
             }
         } else if (instr.mnemonic == "add") {
             if (instr.op_count >= 2) {
+                int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
                 if (instr.op_types[0] == 1 && instr.op_types[1] == 1) {
-                    EmitAddRegReg(a, instr.reg_ids[0], instr.reg_ids[1]);
+                    EmitAddRegReg(a, instr.reg_ids[0], instr.reg_ids[1], sz);
                 } else if (instr.op_types[0] == 1 && instr.op_types[1] == 4) {
-                    EmitAddRegImm(a, instr.reg_ids[0], instr.immediates[1]);
+                    EmitAddRegImm(a, instr.reg_ids[0], instr.immediates[1], sz);
                 } else if (instr.op_types[0] == 1 && instr.op_types[1] == 2) {
                     EmitAddRegMem(a, instr.reg_ids[0], instr);
                 } else if (instr.op_types[0] == 2 && instr.op_types[1] == 1) {
@@ -593,10 +920,11 @@ TraceletFunc JITCompiler::Compile(const std::vector<DecodedInstr>& block, uint64
             }
         } else if (instr.mnemonic == "sub") {
             if (instr.op_count >= 2) {
+                int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
                 if (instr.op_types[0] == 1 && instr.op_types[1] == 1) {
-                    EmitSubRegReg(a, instr.reg_ids[0], instr.reg_ids[1]);
+                    EmitSubRegReg(a, instr.reg_ids[0], instr.reg_ids[1], sz);
                 } else if (instr.op_types[0] == 1 && instr.op_types[1] == 4) {
-                    EmitSubRegImm(a, instr.reg_ids[0], instr.immediates[1]);
+                    EmitSubRegImm(a, instr.reg_ids[0], instr.immediates[1], sz);
                 } else if (instr.op_types[0] == 1 && instr.op_types[1] == 2) {
                     EmitSubRegMem(a, instr.reg_ids[0], instr);
                 } else if (instr.op_types[0] == 2 && instr.op_types[1] == 1) {
@@ -605,10 +933,11 @@ TraceletFunc JITCompiler::Compile(const std::vector<DecodedInstr>& block, uint64
             }
         } else if (instr.mnemonic == "xor") {
             if (instr.op_count >= 2) {
+                int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
                 if (instr.op_types[0] == 1 && instr.op_types[1] == 1) {
-                    EmitXorRegReg(a, instr.reg_ids[0], instr.reg_ids[1]);
+                    EmitXorRegReg(a, instr.reg_ids[0], instr.reg_ids[1], sz);
                 } else if (instr.op_types[0] == 1 && instr.op_types[1] == 4) {
-                    EmitXorRegImm(a, instr.reg_ids[0], instr.immediates[1]);
+                    EmitXorRegImm(a, instr.reg_ids[0], instr.immediates[1], sz);
                 } else if (instr.op_types[0] == 1 && instr.op_types[1] == 2) {
                     EmitXorRegMem(a, instr.reg_ids[0], instr);
                 } else if (instr.op_types[0] == 2 && instr.op_types[1] == 1) {
@@ -617,10 +946,11 @@ TraceletFunc JITCompiler::Compile(const std::vector<DecodedInstr>& block, uint64
             }
         } else if (instr.mnemonic == "and") {
             if (instr.op_count >= 2) {
+                int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
                 if (instr.op_types[0] == 1 && instr.op_types[1] == 1) {
-                    EmitAndRegReg(a, instr.reg_ids[0], instr.reg_ids[1]);
+                    EmitAndRegReg(a, instr.reg_ids[0], instr.reg_ids[1], sz);
                 } else if (instr.op_types[0] == 1 && instr.op_types[1] == 4) {
-                    EmitAndRegImm(a, instr.reg_ids[0], instr.immediates[1]);
+                    EmitAndRegImm(a, instr.reg_ids[0], instr.immediates[1], sz);
                 } else if (instr.op_types[0] == 1 && instr.op_types[1] == 2) {
                     EmitAndRegMem(a, instr.reg_ids[0], instr);
                 } else if (instr.op_types[0] == 2 && instr.op_types[1] == 1) {
@@ -629,10 +959,11 @@ TraceletFunc JITCompiler::Compile(const std::vector<DecodedInstr>& block, uint64
             }
         } else if (instr.mnemonic == "or") {
             if (instr.op_count >= 2) {
+                int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
                 if (instr.op_types[0] == 1 && instr.op_types[1] == 1) {
-                    EmitOrRegReg(a, instr.reg_ids[0], instr.reg_ids[1]);
+                    EmitOrRegReg(a, instr.reg_ids[0], instr.reg_ids[1], sz);
                 } else if (instr.op_types[0] == 1 && instr.op_types[1] == 4) {
-                    EmitOrRegImm(a, instr.reg_ids[0], instr.immediates[1]);
+                    EmitOrRegImm(a, instr.reg_ids[0], instr.immediates[1], sz);
                 } else if (instr.op_types[0] == 1 && instr.op_types[1] == 2) {
                     EmitOrRegMem(a, instr.reg_ids[0], instr);
                 } else if (instr.op_types[0] == 2 && instr.op_types[1] == 1) {
@@ -641,10 +972,11 @@ TraceletFunc JITCompiler::Compile(const std::vector<DecodedInstr>& block, uint64
             }
         } else if (instr.mnemonic == "cmp") {
             if (instr.op_count >= 2) {
+                int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
                 if (instr.op_types[0] == 1 && instr.op_types[1] == 1) {
-                    EmitCmpRegReg(a, instr.reg_ids[0], instr.reg_ids[1]);
+                    EmitCmpRegReg(a, instr.reg_ids[0], instr.reg_ids[1], sz);
                 } else if (instr.op_types[0] == 1 && instr.op_types[1] == 4) {
-                    EmitCmpRegImm(a, instr.reg_ids[0], instr.immediates[1]);
+                    EmitCmpRegImm(a, instr.reg_ids[0], instr.immediates[1], sz);
                 } else if (instr.op_types[0] == 1 && instr.op_types[1] == 2) {
                     EmitCmpRegMem(a, instr.reg_ids[0], instr);
                 } else if (instr.op_types[0] == 2 && instr.op_types[1] == 1) {
@@ -653,10 +985,11 @@ TraceletFunc JITCompiler::Compile(const std::vector<DecodedInstr>& block, uint64
             }
         } else if (instr.mnemonic == "test") {
             if (instr.op_count >= 2) {
+                int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
                 if (instr.op_types[0] == 1 && instr.op_types[1] == 1) {
-                    EmitTestRegReg(a, instr.reg_ids[0], instr.reg_ids[1]);
+                    EmitTestRegReg(a, instr.reg_ids[0], instr.reg_ids[1], sz);
                 } else if (instr.op_types[0] == 1 && instr.op_types[1] == 4) {
-                    EmitTestRegImm(a, instr.reg_ids[0], instr.immediates[1]);
+                    EmitTestRegImm(a, instr.reg_ids[0], instr.immediates[1], sz);
                 } else if (instr.op_types[0] == 1 && instr.op_types[1] == 2) {
                     EmitTestRegMem(a, instr.reg_ids[0], instr);
                 } else if (instr.op_types[0] == 2 && instr.op_types[1] == 1) {
@@ -675,11 +1008,13 @@ TraceletFunc JITCompiler::Compile(const std::vector<DecodedInstr>& block, uint64
             }
         } else if (instr.mnemonic == "inc") {
             if (instr.op_count >= 1 && instr.op_types[0] == 1) {
-                EmitIncReg(a, instr.reg_ids[0]);
+                int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
+                EmitIncReg(a, instr.reg_ids[0], sz);
             }
         } else if (instr.mnemonic == "dec") {
             if (instr.op_count >= 1 && instr.op_types[0] == 1) {
-                EmitDecReg(a, instr.reg_ids[0]);
+                int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
+                EmitDecReg(a, instr.reg_ids[0], sz);
             }
         } else if (instr.mnemonic == "lea") {
             if (instr.op_count >= 2 && instr.op_types[1] == 2) {
@@ -689,6 +1024,162 @@ TraceletFunc JITCompiler::Compile(const std::vector<DecodedInstr>& block, uint64
             EmitNop(a);
         } else if (instr.mnemonic == "int3") {
             EmitNop(a);
+        } else if (instr.mnemonic == "pushfq") {
+            EmitPushfq(a);
+        } else if (instr.mnemonic == "popfq") {
+            EmitPopfq(a);
+        } else if (instr.mnemonic == "stc") {
+            EmitStc(a);
+        } else if (instr.mnemonic == "clc") {
+            EmitClc(a);
+        } else if (instr.mnemonic == "cmc") {
+            EmitCmc(a);
+        } else if (instr.mnemonic == "neg") {
+            if (instr.op_count >= 1 && instr.op_types[0] == 1) {
+                int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
+                EmitNegReg(a, instr.reg_ids[0], sz);
+            }
+        } else if (instr.mnemonic == "not") {
+            if (instr.op_count >= 1 && instr.op_types[0] == 1) {
+                int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
+                EmitNotReg(a, instr.reg_ids[0], sz);
+            }
+        } else if (instr.mnemonic == "bswap") {
+            if (instr.op_count >= 1 && instr.op_types[0] == 1) {
+                int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
+                EmitBswapReg(a, instr.reg_ids[0], sz);
+            }
+        } else if (instr.mnemonic == "cqo" || instr.mnemonic == "cdq" || instr.mnemonic == "cwd") {
+            EmitCwd(a);
+        } else if (instr.mnemonic == "movsxd") {
+            if (instr.op_types[1] == 1)
+                EmitMovsxdRegReg(a, instr.reg_ids[0], instr.reg_ids[1]);
+            else if (instr.op_types[1] == 2)
+                EmitMovsxRegMem(a, instr.reg_ids[0], instr, std::max<int>(instr.op_sizes[1], 4));
+        } else if (instr.mnemonic == "movsx") {
+            if (instr.op_types[1] == 1)
+                EmitMovsxRegReg(a, instr.reg_ids[0], instr.reg_ids[1], instr.op_sizes[1]);
+            else if (instr.op_types[1] == 2)
+                EmitMovsxRegMem(a, instr.reg_ids[0], instr, instr.op_sizes[1]);
+        } else if (instr.mnemonic == "movzx") {
+            if (instr.op_types[1] == 1)
+                EmitMovzxRegReg(a, instr.reg_ids[0], instr.reg_ids[1], instr.op_sizes[1]);
+            else if (instr.op_types[1] == 2)
+                EmitMovzxRegMem(a, instr.reg_ids[0], instr, instr.op_sizes[1]);
+        } else if (instr.mnemonic == "shl") {
+            if (instr.op_count >= 2 && instr.op_types[0] == 1) {
+                int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
+                if (instr.op_types[1] == 4)
+                    EmitShiftImm(a, kShl, instr.reg_ids[0], instr.immediates[1], sz);
+                else if (instr.op_types[1] == 1)
+                    EmitShiftCl(a, kShl, instr.reg_ids[0], sz);
+            }
+        } else if (instr.mnemonic == "shr") {
+            if (instr.op_count >= 2 && instr.op_types[0] == 1) {
+                int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
+                if (instr.op_types[1] == 4)
+                    EmitShiftImm(a, kShr, instr.reg_ids[0], instr.immediates[1], sz);
+                else if (instr.op_types[1] == 1)
+                    EmitShiftCl(a, kShr, instr.reg_ids[0], sz);
+            }
+        } else if (instr.mnemonic == "sar") {
+            if (instr.op_count >= 2 && instr.op_types[0] == 1) {
+                int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
+                if (instr.op_types[1] == 4)
+                    EmitShiftImm(a, kSar, instr.reg_ids[0], instr.immediates[1], sz);
+                else if (instr.op_types[1] == 1)
+                    EmitShiftCl(a, kSar, instr.reg_ids[0], sz);
+            }
+        } else if (instr.mnemonic == "ror") {
+            if (instr.op_count >= 2 && instr.op_types[0] == 1) {
+                int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
+                if (instr.op_types[1] == 4)
+                    EmitShiftImm(a, kRor, instr.reg_ids[0], instr.immediates[1], sz);
+                else if (instr.op_types[1] == 1)
+                    EmitShiftCl(a, kRor, instr.reg_ids[0], sz);
+            }
+        } else if (instr.mnemonic == "rol") {
+            if (instr.op_count >= 2 && instr.op_types[0] == 1) {
+                int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
+                if (instr.op_types[1] == 4)
+                    EmitShiftImm(a, kRol, instr.reg_ids[0], instr.immediates[1], sz);
+                else if (instr.op_types[1] == 1)
+                    EmitShiftCl(a, kRol, instr.reg_ids[0], sz);
+            }
+        } else if (instr.mnemonic == "rcr") {
+            if (instr.op_count >= 2 && instr.op_types[0] == 1) {
+                int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
+                if (instr.op_types[1] == 4)
+                    EmitShiftImm(a, kRcr, instr.reg_ids[0], instr.immediates[1], sz);
+                else if (instr.op_types[1] == 1)
+                    EmitShiftCl(a, kRcr, instr.reg_ids[0], sz);
+            }
+        } else if (instr.mnemonic == "sbb") {
+            if (instr.op_count >= 2 && instr.op_types[0] == 1) {
+                if (instr.op_types[1] == 1)
+                    EmitSbbRegReg(a, instr.reg_ids[0], instr.reg_ids[1]);
+                else if (instr.op_types[1] == 4)
+                    EmitSbbRegImm(a, instr.reg_ids[0], instr.immediates[1]);
+            }
+        } else if (instr.mnemonic == "adc") {
+            if (instr.op_count >= 2 && instr.op_types[0] == 1) {
+                if (instr.op_types[1] == 1)
+                    EmitAdcRegReg(a, instr.reg_ids[0], instr.reg_ids[1]);
+                else if (instr.op_types[1] == 4)
+                    EmitAdcRegImm(a, instr.reg_ids[0], instr.immediates[1]);
+            }
+        } else if (instr.mnemonic == "bt") {
+            if (instr.op_count >= 2 && instr.op_types[0] == 1) {
+                int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
+                if (instr.op_types[1] == 1)
+                    EmitBitOpRegReg(a, kBt, instr.reg_ids[0], instr.reg_ids[1], sz);
+                else if (instr.op_types[1] == 4)
+                    EmitBitOpRegImm(a, kBt, instr.reg_ids[0], instr.immediates[1], sz);
+            }
+        } else if (instr.mnemonic == "bts") {
+            if (instr.op_count >= 2 && instr.op_types[0] == 1) {
+                int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
+                if (instr.op_types[1] == 1)
+                    EmitBitOpRegReg(a, kBts, instr.reg_ids[0], instr.reg_ids[1], sz);
+                else if (instr.op_types[1] == 4)
+                    EmitBitOpRegImm(a, kBts, instr.reg_ids[0], instr.immediates[1], sz);
+            }
+        } else if (instr.mnemonic == "btr") {
+            if (instr.op_count >= 2 && instr.op_types[0] == 1) {
+                int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
+                if (instr.op_types[1] == 1)
+                    EmitBitOpRegReg(a, kBtr, instr.reg_ids[0], instr.reg_ids[1], sz);
+                else if (instr.op_types[1] == 4)
+                    EmitBitOpRegImm(a, kBtr, instr.reg_ids[0], instr.immediates[1], sz);
+            }
+        } else if (instr.mnemonic == "btc") {
+            if (instr.op_count >= 2 && instr.op_types[0] == 1) {
+                int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
+                if (instr.op_types[1] == 1)
+                    EmitBitOpRegReg(a, kBtc, instr.reg_ids[0], instr.reg_ids[1], sz);
+                else if (instr.op_types[1] == 4)
+                    EmitBitOpRegImm(a, kBtc, instr.reg_ids[0], instr.immediates[1], sz);
+            }
+        } else if (instr.mnemonic == "xadd") {
+            if (instr.op_count >= 2 && instr.op_types[0] == 1 && instr.op_types[1] == 1) {
+                int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
+                EmitXaddRegReg(a, instr.reg_ids[0], instr.reg_ids[1], sz);
+            }
+        } else if (instr.mnemonic == "bsf") {
+            if (instr.op_count >= 2 && instr.op_types[0] == 1 && instr.op_types[1] == 1) {
+                int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
+                EmitBsfRegReg(a, instr.reg_ids[0], instr.reg_ids[1], sz);
+            }
+        } else if (instr.mnemonic == "bsr") {
+            if (instr.op_count >= 2 && instr.op_types[0] == 1 && instr.op_types[1] == 1) {
+                int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
+                EmitBsrRegReg(a, instr.reg_ids[0], instr.reg_ids[1], sz);
+            }
+        } else if (instr.mnemonic == "xchg") {
+            if (instr.op_count >= 2 && instr.op_types[0] == 1 && instr.op_types[1] == 1) {
+                int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
+                EmitXchgRegReg(a, instr.reg_ids[0], instr.reg_ids[1], sz);
+            }
         }
     }
 

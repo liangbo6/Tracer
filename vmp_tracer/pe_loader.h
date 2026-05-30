@@ -14,6 +14,7 @@ public:
     uint64_t GetEntryPoint() const { return entry_point_; }
     uint64_t GetImageBase() const { return image_base_; }
     uint64_t GetActualBase() const { return actual_base_; }
+    size_t GetMappedSize() const { return mapped_size_; }
 
     bool IsInRange(uint64_t va) const;
     const uint8_t* GetPointer(uint64_t va) const;
