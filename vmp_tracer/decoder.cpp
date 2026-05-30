@@ -130,6 +130,7 @@ bool DecodeBasicBlock(const uint8_t* code, size_t code_size, uint64_t address,
         di.op_count = 0;
         for (int i = 0; i < 4; ++i) {
             di.op_types[i] = 0;
+            di.op_sizes[i] = 0;
             di.reg_ids[i] = -1;
             di.immediates[i] = 0;
         }
@@ -141,6 +142,7 @@ bool DecodeBasicBlock(const uint8_t* code, size_t code_size, uint64_t address,
 
         for (ZyanU8 i = 0; i < instr.operand_count_visible && i < 4; ++i) {
             di.op_types[i] = static_cast<uint8_t>(operands[i].type);
+            di.op_sizes[i] = static_cast<uint8_t>(operands[i].size / 8);
             if (operands[i].type == ZYDIS_OPERAND_TYPE_REGISTER) {
                 di.reg_ids[i] = ZydisRegToVirtualReg(operands[i].reg.value);
             } else if (operands[i].type == ZYDIS_OPERAND_TYPE_IMMEDIATE) {

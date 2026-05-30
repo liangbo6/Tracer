@@ -17,6 +17,7 @@ struct DecodedInstr {
 
     uint8_t op_count;
     uint8_t op_types[4];
+    uint8_t op_sizes[4];   // operand size in bytes (1/2/4/8)
     int reg_ids[4];
     uint64_t immediates[4];
 
