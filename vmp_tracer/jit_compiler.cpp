@@ -1219,17 +1219,22 @@ TraceletFunc JITCompiler::Compile(const std::vector<DecodedInstr>& block, uint64
     }
 
     const auto& last = block.back();
+    const char* last_text = text_ptrs ? text_ptrs[block.size() - 1] : last.text.c_str();
     if (GetJccCondition(last.mnemonic) >= 0) {
+        if (tracing) EmitTraceCall(a, last.addr, last_text);
         EmitJcc(a, last, next_rip);
     } else if (last.is_call) {
+        if (tracing) EmitTraceCall(a, last.addr, last_text);
         if (last.branch_target != 0) {
             EmitCallDirect(a, last, next_rip);
         } else {
             EmitCallIndirect(a, last, next_rip);
         }
     } else if (last.is_ret) {
+        if (tracing) EmitTraceCall(a, last.addr, last_text);
         EmitRet(a);
     } else if (last.mnemonic == "jmp") {
+        if (tracing) EmitTraceCall(a, last.addr, last_text);
         EmitEndBlock(a, last.branch_target);
     } else {
         EmitEndBlock(a, next_rip);
