@@ -8,6 +8,34 @@
 #include <cstring>
 #include <cstdio>
 #include <vector>
+#include <windows.h>
+
+// === VEH handler for VMP obfuscated memory addresses ===
+// VMP dispatcher writes to scrambled addresses that don't exist
+// in real memory. We VirtualAlloc on-demand to avoid crashes.
+static uint64_t g_veh_base = 0;
+static uint64_t g_veh_end  = 0;
+
+static LONG WINAPI VMPMemHandler(PEXCEPTION_POINTERS ex) {
+    if (ex->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION)
+        return EXCEPTION_CONTINUE_SEARCH;
+    uint64_t addr = ex->ExceptionRecord->ExceptionInformation[1];
+    if (addr >= g_veh_base && addr < g_veh_end)
+        return EXCEPTION_CONTINUE_SEARCH;
+    LPVOID p = VirtualAlloc((LPVOID)(addr & ~0xFFFULL), 4096,
+                 MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (p)
+        return EXCEPTION_CONTINUE_EXECUTION;
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+struct VEHGuard {
+    PVOID h;
+    VEHGuard(PVOID handler) : h(handler) {}
+    ~VEHGuard() { if (h) RemoveVectoredExceptionHandler(h); }
+    VEHGuard(const VEHGuard&) = delete;
+    VEHGuard& operator=(const VEHGuard&) = delete;
+};
 
 
 ExecutionEngine::ExecutionEngine()
@@ -63,6 +91,9 @@ bool ExecutionEngine::Execute(VirtualCPU* cpu, const uint8_t* code, size_t code_
     code_end_ = range_end;
     bridge_->SetCodeRange(base_addr, range_end);
     SetTracingEnabled(tracing_);
+    g_veh_base = base_addr;
+    g_veh_end = range_end;
+    VEHGuard veh(AddVectoredExceptionHandler(1, VMPMemHandler));
 
     while (cpu->rip != 0) {
         if (cpu->rip < base_addr || cpu->rip >= range_end) {
@@ -128,6 +159,9 @@ bool ExecutionEngine::Execute(VirtualCPU* cpu, const uint8_t* code, size_t code_
 bool ExecutionEngine::ExecutePE(VirtualCPU* cpu) {
     if (code_base_ == 0 && code_end_ == 0) return false;
     SetTracingEnabled(tracing_);
+    g_veh_base = code_base_;
+    g_veh_end = code_end_;
+    VEHGuard veh(AddVectoredExceptionHandler(1, VMPMemHandler));
 
     while (cpu->rip != 0) {
         if (cpu->rip < code_base_ || cpu->rip >= code_end_) {
@@ -165,6 +199,13 @@ bool ExecutionEngine::ExecutePE(VirtualCPU* cpu) {
                     std::vector<uint8_t>(code_ptr, code_ptr + block_len),
                     block, std::move(text_ptrs)));
         } else {
+            // SMC check: compare cached code bytes with current memory
+            const auto& stored = it->second.code_bytes;
+            const uint8_t* code_ptr = reinterpret_cast<const uint8_t*>(cpu->rip);
+            if (std::memcmp(code_ptr, stored.data(), stored.size()) != 0) {
+                cache_.erase(it);
+                continue;
+            }
             func = it->second.func;
             block = it->second.decoded_block;
         }
