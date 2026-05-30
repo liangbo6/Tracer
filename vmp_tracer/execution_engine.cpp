@@ -4,18 +4,11 @@
 #include "virtual_memory.h"
 #include "loop_skipper.h"
 #include "native_bridge.h"
-#include "trace_writer.h"
+#include "trace_callback.h"
 #include <cstring>
 #include <cstdio>
 #include <vector>
 
-void ExecutionEngine::EmitBlockTraceLine(const VirtualCPU* cpu,
-                                         const std::vector<DecodedInstr>& block) const {
-    for (const auto& instr : block) {
-        std::string line = FormatTraceLine(instr.addr, instr.text.c_str(), cpu);
-        std::printf("%s\n", line.c_str());
-    }
-}
 
 ExecutionEngine::ExecutionEngine()
     : jit_(new JITCompiler()), skipper_(new LoopSkipper()),
@@ -69,6 +62,7 @@ bool ExecutionEngine::Execute(VirtualCPU* cpu, const uint8_t* code, size_t code_
     code_base_ = base_addr;
     code_end_ = range_end;
     bridge_->SetCodeRange(base_addr, range_end);
+    SetTracingEnabled(tracing_);
 
     while (cpu->rip != 0) {
         if (cpu->rip < base_addr || cpu->rip >= range_end) {
@@ -93,14 +87,19 @@ bool ExecutionEngine::Execute(VirtualCPU* cpu, const uint8_t* code, size_t code_
             if (block.empty()) return false;
 
             uint64_t next_rip = block.back().addr + block.back().length;
-            func = jit_->Compile(block, next_rip);
+            std::vector<const char*> text_ptrs;
+            text_ptrs.reserve(block.size());
+            for (const auto& instr : block) {
+                text_ptrs.push_back(_strdup(instr.text.c_str()));
+            }
+            func = jit_->Compile(block, next_rip, text_ptrs.data());
             if (!func) return false;
 
             size_t block_len = block.back().addr + block.back().length - cpu->rip;
             cache_.emplace(cpu->rip,
                 CachedBlock(func,
                     std::vector<uint8_t>(code + offset, code + offset + block_len),
-                    block));
+                    block, std::move(text_ptrs)));
         } else {
             size_t offset = cpu->rip - base_addr;
             const auto& stored = it->second.code_bytes;
@@ -116,10 +115,6 @@ bool ExecutionEngine::Execute(VirtualCPU* cpu, const uint8_t* code, size_t code_
             block = it->second.decoded_block;
         }
 
-        if (tracing_) {
-            EmitBlockTraceLine(cpu, block);
-        }
-
         if (!skipper_->Check(cpu, cpu->rip)) {
             break;
         }
@@ -132,6 +127,7 @@ bool ExecutionEngine::Execute(VirtualCPU* cpu, const uint8_t* code, size_t code_
 
 bool ExecutionEngine::ExecutePE(VirtualCPU* cpu) {
     if (code_base_ == 0 && code_end_ == 0) return false;
+    SetTracingEnabled(tracing_);
 
     while (cpu->rip != 0) {
         if (cpu->rip < code_base_ || cpu->rip >= code_end_) {
@@ -155,21 +151,22 @@ bool ExecutionEngine::ExecutePE(VirtualCPU* cpu) {
             if (block.empty()) return false;
 
             uint64_t next_rip = block.back().addr + block.back().length;
-            func = jit_->Compile(block, next_rip);
+            std::vector<const char*> text_ptrs;
+            text_ptrs.reserve(block.size());
+            for (const auto& instr : block) {
+                text_ptrs.push_back(_strdup(instr.text.c_str()));
+            }
+            func = jit_->Compile(block, next_rip, text_ptrs.data());
             if (!func) return false;
 
             size_t block_len = block.back().addr + block.back().length - cpu->rip;
             cache_.emplace(cpu->rip,
                 CachedBlock(func,
                     std::vector<uint8_t>(code_ptr, code_ptr + block_len),
-                    block));
+                    block, std::move(text_ptrs)));
         } else {
             func = it->second.func;
             block = it->second.decoded_block;
-        }
-
-        if (tracing_) {
-            EmitBlockTraceLine(cpu, block);
         }
 
         if (!skipper_->Check(cpu, cpu->rip)) {

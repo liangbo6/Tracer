@@ -1,6 +1,7 @@
 #include "jit_compiler.h"
 #include "decoder.h"
 #include "virtual_cpu.h"
+#include "trace_callback.h"
 #include <asmjit/core.h>
 #include <asmjit/x86.h>
 #include <cstddef>
@@ -21,6 +22,17 @@ static x86::Gp PickReg(const x86::Gp& reg, int bytes) {
     if (bytes <= 2) return reg.r16();
     if (bytes <= 4) return reg.r32();
     return reg.r64();
+}
+
+static void EmitTraceCall(Assembler& a, uint64_t rip, const char* instr_text) {
+    // Save rcx (VirtualCPU pointer) across the call
+    a.push(rcx);
+    // Set up args: rcx=cpu (still in rcx), rdx=rip, r8=instr_text
+    a.mov(rdx, rip);
+    a.mov(r8, reinterpret_cast<uint64_t>(instr_text));
+    a.call(reinterpret_cast<uint64_t>(&TraceAfterInstr));
+    // Restore rcx (VirtualCPU pointer) from stack
+    a.pop(rcx);
 }
 
 static void EmitMovRegReg(Assembler& a, int dst_idx, int src_idx) {
@@ -881,14 +893,16 @@ JITCompiler::~JITCompiler() {
     delete static_cast<JitRuntime*>(rt_);
 }
 
-TraceletFunc JITCompiler::Compile(const std::vector<DecodedInstr>& block, uint64_t next_rip) {
+TraceletFunc JITCompiler::Compile(const std::vector<DecodedInstr>& block, uint64_t next_rip,
+                                   const char* const* text_ptrs) {
     auto* rt = static_cast<JitRuntime*>(rt_);
 
     CodeHolder code;
     code.init(rt->environment());
     x86::Assembler a(&code);
 
-    for (const auto& instr : block) {
+    for (size_t i = 0; i < block.size(); i++) {
+        const auto& instr = block[i];
         if (instr.is_branch || instr.is_call || instr.is_ret) {
             continue;
         }
@@ -1181,6 +1195,7 @@ TraceletFunc JITCompiler::Compile(const std::vector<DecodedInstr>& block, uint64
                 EmitXchgRegReg(a, instr.reg_ids[0], instr.reg_ids[1], sz);
             }
         }
+        EmitTraceCall(a, instr.addr, text_ptrs ? text_ptrs[i] : instr.text.c_str());
     }
 
     const auto& last = block.back();

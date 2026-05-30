@@ -19,9 +19,20 @@ struct CachedBlock {
     TraceletFunc func;
     std::vector<uint8_t> code_bytes;
     std::vector<DecodedInstr> decoded_block;
+    std::vector<const char*> text_ptrs;  // stable heap copies of instr text
     CachedBlock() : func(nullptr) {}
-    CachedBlock(TraceletFunc f, std::vector<uint8_t> bytes, std::vector<DecodedInstr> block)
-        : func(f), code_bytes(std::move(bytes)), decoded_block(std::move(block)) {}
+    CachedBlock(TraceletFunc f, std::vector<uint8_t> bytes, std::vector<DecodedInstr> block,
+                std::vector<const char*> texts)
+        : func(f), code_bytes(std::move(bytes)), decoded_block(std::move(block)),
+          text_ptrs(std::move(texts)) {}
+    // Prevent accidental copies (would double-free text_ptrs)
+    CachedBlock(const CachedBlock&) = delete;
+    CachedBlock& operator=(const CachedBlock&) = delete;
+    CachedBlock(CachedBlock&&) = default;
+    CachedBlock& operator=(CachedBlock&&) = default;
+    ~CachedBlock() {
+        for (auto p : text_ptrs) free(const_cast<char*>(p));
+    }
 };
 
 class ExecutionEngine {
@@ -45,7 +56,6 @@ public:
 
 private:
     void InvalidateBlocksOnPage(uint64_t page_addr);
-    void EmitBlockTraceLine(const VirtualCPU* cpu, const std::vector<DecodedInstr>& block) const;
 
     JITCompiler* jit_;
     LoopSkipper* skipper_;

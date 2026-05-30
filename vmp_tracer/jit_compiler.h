@@ -12,7 +12,8 @@ public:
     JITCompiler();
     ~JITCompiler();
 
-    TraceletFunc Compile(const std::vector<DecodedInstr>& block, uint64_t next_rip);
+    TraceletFunc Compile(const std::vector<DecodedInstr>& block, uint64_t next_rip,
+                         const char* const* text_ptrs = nullptr);
 
     size_t GetCompiledCount() const { return compiled_count_; }
 
