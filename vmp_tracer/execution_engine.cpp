@@ -147,10 +147,6 @@ bool ExecutionEngine::Execute(VirtualCPU* cpu, const uint8_t* code, size_t code_
             block = it->second.decoded_block;
         }
 
-        if (!skipper_->Check(cpu, cpu->rip)) {
-            break;
-        }
-
         func(cpu);
     }
 
@@ -212,10 +208,6 @@ bool ExecutionEngine::ExecutePE(VirtualCPU* cpu) {
             }
             func = it->second.func;
             block = it->second.decoded_block;
-        }
-
-        if (!skipper_->Check(cpu, cpu->rip)) {
-            break;
         }
 
         func(cpu);

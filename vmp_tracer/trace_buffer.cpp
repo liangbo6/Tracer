@@ -4,7 +4,6 @@
 #include <cstring>
 #include <new>
 
-static constexpr size_t kRegNamesCount = 17;
 static const char* kRegNames[] = {
     "eflags", "rax", "rcx", "rdx", "r8", "r9",
     "rsp", "rbp", "rbx", "rsi", "rdi",
@@ -15,18 +14,16 @@ static const int kRegIndices[] = {
 };
 
 struct TraceRingBuffer::Slot {
-    // Stored compactly: rip (8) + flags (8) + 16 regs (128) + instr_text ptr (8)
     uint64_t rip;
     uint64_t flags;
     uint64_t regs[16];
     const char* instr_text;
 };
 
-TraceRingBuffer::TraceRingBuffer(size_t capacity) {
-    capacity_ = capacity;
-    slots_ = new Slot[capacity_];
+TraceRingBuffer::TraceRingBuffer(size_t batch_size) {
+    batch_size_ = batch_size;
+    slots_ = new Slot[batch_size_];
     write_pos_ = 0;
-    lost_count_ = 0;
 }
 
 TraceRingBuffer::~TraceRingBuffer() {
@@ -35,30 +32,24 @@ TraceRingBuffer::~TraceRingBuffer() {
 
 void TraceRingBuffer::Push(uint64_t rip, const char* instr_text, const VirtualCPU* cpu) {
     size_t pos = write_pos_;
-    write_pos_ = pos + 1;
-    if (pos >= capacity_) {
-        lost_count_++;
-        if (write_pos_ >= capacity_ * 2)
-            write_pos_ = 0;
-        return;
-    }
     Slot& s = slots_[pos];
     s.rip = rip;
     s.flags = cpu->flags;
     s.instr_text = instr_text;
     for (int i = 0; i < 16; i++)
         s.regs[i] = cpu->regs[kRegIndices[i]];
+
+    pos++;
+    if (pos >= batch_size_) {
+        FlushRange(pos);
+        pos = 0;
+    }
+    write_pos_ = pos;
 }
 
-size_t TraceRingBuffer::Count() const {
-    size_t n = write_pos_;
-    return n < capacity_ ? n : capacity_;
-}
-
-void TraceRingBuffer::DumpToStdout() const {
-    size_t n = Count();
+void TraceRingBuffer::FlushRange(size_t count) {
     char buf[2048];
-    for (size_t i = 0; i < n; i++) {
+    for (size_t i = 0; i < count; i++) {
         const Slot& s = slots_[i];
         int pos = std::snprintf(buf, sizeof(buf), "%016llX    %s  ;eflags=%016llX",
             (unsigned long long)s.rip,
@@ -71,37 +62,26 @@ void TraceRingBuffer::DumpToStdout() const {
         }
         std::printf("%s\n", buf);
     }
-    if (lost_count_)
-        std::printf("(lost %zu trace entries)\n", lost_count_);
 }
 
-void TraceRingBuffer::DumpToFile(const char* path) const {
-    FILE* f = std::fopen(path, "w");
-    if (!f) return;
-    size_t n = Count();
-    char buf[2048];
-    for (size_t i = 0; i < n; i++) {
-        const Slot& s = slots_[i];
-        int pos = std::snprintf(buf, sizeof(buf), "%016llX    %s  ;eflags=%016llX",
-            (unsigned long long)s.rip,
-            s.instr_text ? s.instr_text : "",
-            (unsigned long long)s.flags);
-        for (int r = 0; r < 16; r++) {
-            pos += std::snprintf(buf + pos, sizeof(buf) - pos,
-                ",%s=%016llX", kRegNames[r + 1],
-                (unsigned long long)s.regs[r]);
-        }
-        std::fprintf(f, "%s\n", buf);
+void TraceRingBuffer::FinalFlush() {
+    size_t count = write_pos_;
+    if (count > 0) {
+        FlushRange(count);
+        write_pos_ = 0;
     }
-    std::fclose(f);
+}
+
+size_t TraceRingBuffer::Count() const {
+    return write_pos_;
 }
 
 // Global
 TraceRingBuffer* g_trace_buffer = nullptr;
 
-void InitTraceBuffer(size_t capacity) {
+void InitTraceBuffer(size_t batch_size) {
     DestroyTraceBuffer();
-    g_trace_buffer = new TraceRingBuffer(capacity);
+    g_trace_buffer = new TraceRingBuffer(batch_size);
 }
 
 void DestroyTraceBuffer() {

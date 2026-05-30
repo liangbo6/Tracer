@@ -12,7 +12,6 @@ public:
 
     void Reset();
     size_t GetSkippedCount() const { return skipped_count_; }
-    size_t GetThreshold() const { return threshold_; }
 
 private:
     size_t threshold_;

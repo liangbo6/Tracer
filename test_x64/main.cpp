@@ -31,7 +31,6 @@ static int RunTraceCLI(const char* pe_path, uint64_t entry_rva) {
 
     ExecutionEngine engine;
     engine.SetTracing(true);
-    engine.SetLoopThreshold(100000000);
     engine.SetCodeRange(pe.GetActualBase(), pe.GetActualBase() + pe.GetMappedSize());
 
     VirtualCPU cpu;
@@ -40,18 +39,15 @@ static int RunTraceCLI(const char* pe_path, uint64_t entry_rva) {
     cpu.regs[VCPU_RSP] = (uint64_t)cpu.stack_base + cpu.stack_size - 8;
     *(uint64_t*)cpu.regs[VCPU_RSP] = 0;
 
-    InitTraceBuffer(100000);  // 100K slots ring buffer
+    InitTraceBuffer(10000);  // flush every 10K slots
     SetTracingEnabled(engine.IsTracing());
     bool ok = engine.ExecutePE(&cpu);
     if (g_trace_buffer) {
-        // Dump even on failure so we can see crash point
-        if (ok)
-            g_trace_buffer->DumpToStdout();
-        else {
-            printf("(trace aborted at %zu instructions)\n", g_trace_buffer->Count());
-            g_trace_buffer->DumpToStdout();
-        }
+        g_trace_buffer->FinalFlush();
+        if (!ok)
+            printf("(trace aborted)\n");
     }
+    DestroyTraceBuffer();
     DestroyTraceBuffer();
     VirtualCPU_Cleanup(&cpu);
     printf("Trace %s (RAX = 0x%llx)\n", ok ? "complete" : "incomplete",
