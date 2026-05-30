@@ -5,7 +5,7 @@ cmake-build-*/
 # Logs & artifacts
 logs/
 out/
-test_x64/
+test_x64/hello*
 *.obj
 *.lib
 *.exp
