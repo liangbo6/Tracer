@@ -582,7 +582,8 @@ static void EmitBswapReg(Assembler& a, int reg_idx, int size) {
 
 static void EmitCwd(Assembler& a) {
     a.mov(rax, VReg(VCPU_RAX));
-    a.cqo();
+    a.xor_(edx, edx);
+    a.cwd();
     a.mov(VReg(VCPU_RDX), rdx);
 }
 
@@ -630,8 +631,12 @@ static void EmitMovzxRegMem(Assembler& a, int dst_idx, const DecodedInstr& instr
 enum ShiftOp { kShl, kShr, kSar, kRor, kRol, kRcr };
 
 static void EmitShiftCl(Assembler& a, ShiftOp op, int reg_idx, int size) {
+    // Load destination BEFORE modifying cl (which corrupts rcx lower byte)
     a.mov(rax, VReg(reg_idx));
     auto r = PickReg(rax, size);
+    // Save rcx, load virtual CL
+    a.push(rcx);
+    a.mov(cl, byte_ptr(rcx, VCPU_RCX * 8));
     switch (op) {
         case kShl: a.shl(r, cl); break;
         case kShr: a.shr(r, cl); break;
@@ -640,6 +645,8 @@ static void EmitShiftCl(Assembler& a, ShiftOp op, int reg_idx, int size) {
         case kRol: a.rol(r, cl); break;
         case kRcr: a.rcr(r, cl); break;
     }
+    // Restore rcx BEFORE storing result (VReg uses rcx as base)
+    a.pop(rcx);
     a.mov(VReg(reg_idx), rax);
     a.pushfq(); a.pop(rax);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
@@ -758,21 +765,23 @@ static void EmitXaddRegReg(Assembler& a, int dst_idx, int src_idx, int size) {
 }
 
 static void EmitBsfRegReg(Assembler& a, int dst_idx, int src_idx, int size) {
-    a.mov(rax, VReg(src_idx));
-    auto rs = PickReg(rax, size);
-    a.xor_(edx, edx);
-    a.bsf(rdx, rs);
-    a.mov(VReg(dst_idx), rdx);
+    a.mov(rax, VReg(dst_idx));       // Save old destination
+    a.mov(rdx, VReg(src_idx));        // Load source
+    auto rs = PickReg(rdx, size);
+    a.bsf(rdx, rs);                   // rdx = bit index (unchanged if source=0)
+    a.cmovz(rdx, rax);               // If ZF=1 (source was 0), keep old dst value
+    a.mov(VReg(dst_idx), rdx);        // Store result
     a.pushfq(); a.pop(rax);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
 }
 
 static void EmitBsrRegReg(Assembler& a, int dst_idx, int src_idx, int size) {
-    a.mov(rax, VReg(src_idx));
-    auto rs = PickReg(rax, size);
-    a.xor_(edx, edx);
-    a.bsr(rdx, rs);
-    a.mov(VReg(dst_idx), rdx);
+    a.mov(rax, VReg(dst_idx));       // Save old destination
+    a.mov(rdx, VReg(src_idx));        // Load source
+    auto rs = PickReg(rdx, size);
+    a.bsr(rdx, rs);                   // rdx = bit index (unchanged if source=0)
+    a.cmovz(rdx, rax);               // If ZF=1 (source was 0), keep old dst value
+    a.mov(VReg(dst_idx), rdx);        // Store result
     a.pushfq(); a.pop(rax);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
 }
