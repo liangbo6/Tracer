@@ -8,39 +8,6 @@
 #include <cstring>
 #include <cstdio>
 #include <vector>
-#include <windows.h>
-
-// === VEH handler for VMP obfuscated memory addresses ===
-// VMP dispatcher writes to scrambled addresses that don't exist
-// in real memory. We VirtualAlloc on-demand to avoid crashes.
-static uint64_t g_veh_base = 0;
-static uint64_t g_veh_end  = 0;
-
-static LONG WINAPI VMPMemHandler(PEXCEPTION_POINTERS ex) {
-    if (ex->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION)
-        return EXCEPTION_CONTINUE_SEARCH;
-    uint64_t addr = ex->ExceptionRecord->ExceptionInformation[1];
-    // Use 64KB granularity (allocation granularity, not page size)
-    uint64_t base = addr & ~0xFFFFULL;
-    LPVOID p = VirtualAlloc((LPVOID)base, 65536,
-                 MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    if (!p && addr >= g_veh_base && addr < g_veh_end) {
-        DWORD old;
-        VirtualProtect((LPVOID)base, 65536, PAGE_READWRITE, &old);
-        p = (LPVOID)base;
-    }
-    if (p)
-        return EXCEPTION_CONTINUE_EXECUTION;
-    return EXCEPTION_CONTINUE_SEARCH;
-}
-
-struct VEHGuard {
-    PVOID h;
-    VEHGuard(PVOID handler) : h(handler) {}
-    ~VEHGuard() { if (h) RemoveVectoredExceptionHandler(h); }
-    VEHGuard(const VEHGuard&) = delete;
-    VEHGuard& operator=(const VEHGuard&) = delete;
-};
 
 
 ExecutionEngine::ExecutionEngine()
@@ -155,9 +122,6 @@ bool ExecutionEngine::Execute(VirtualCPU* cpu, const uint8_t* code, size_t code_
 
 bool ExecutionEngine::ExecutePE(VirtualCPU* cpu) {
     if (code_base_ == 0 && code_end_ == 0) return false;
-    g_veh_base = code_base_;
-    g_veh_end = code_end_;
-    VEHGuard veh(AddVectoredExceptionHandler(1, VMPMemHandler));
 
     while (cpu->rip != 0) {
         if (cpu->rip < code_base_ || cpu->rip >= code_end_) {

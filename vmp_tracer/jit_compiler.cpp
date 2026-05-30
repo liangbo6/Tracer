@@ -9,7 +9,6 @@
 
 constexpr size_t kRipOffset   = offsetof(VirtualCPU, rip);
 constexpr size_t kFlagsOffset = offsetof(VirtualCPU, flags);
-constexpr size_t kShadowNull  = offsetof(VirtualCPU, shadow_null);
 
 using namespace asmjit;
 using namespace asmjit::x86;
@@ -131,14 +130,6 @@ static void EmitComputeAddress(Assembler& a, const DecodedInstr& instr) {
             a.add(rdx, static_cast<uint64_t>(instr.mem_disp));
         }
     }
-    // Remap NULL-page addresses (0-64KB) to shadow buffer
-    Label done = a.new_label();
-    a.cmp(rdx, 0x10000);
-    a.jae(done);
-    a.mov(rax, ptr(rcx, static_cast<int>(kShadowNull)));
-    a.add(rax, rdx);
-    a.mov(rdx, rax);
-    a.bind(done);
 }
 
 static void EmitMovRegMem(Assembler& a, int dst_reg, const DecodedInstr& instr) {

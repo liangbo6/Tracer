@@ -34,12 +34,12 @@ static int RunTraceCLI(const char* pe_path, uint64_t entry_rva) {
     engine.SetCodeRange(pe.GetActualBase(), pe.GetActualBase() + pe.GetMappedSize());
 
     VirtualCPU cpu;
-    VirtualCPU_Init(&cpu, 268435456);  // 256MB stack for VMP VM context
+    VirtualCPU_Init(&cpu, 16777216);  // 16MB stack for VMP VM context
     cpu.rip = start_va;
     cpu.regs[VCPU_RSP] = (uint64_t)cpu.stack_base + cpu.stack_size - 8;
     *(uint64_t*)cpu.regs[VCPU_RSP] = 0;
 
-    InitTraceBuffer(10000);  // flush every 10K slots
+    InitTraceBuffer(1000);  // small batch for debugging
     SetTracingEnabled(engine.IsTracing());
     bool ok = engine.ExecutePE(&cpu);
     if (g_trace_buffer) {
@@ -47,7 +47,6 @@ static int RunTraceCLI(const char* pe_path, uint64_t entry_rva) {
         if (!ok)
             printf("(trace aborted)\n");
     }
-    DestroyTraceBuffer();
     DestroyTraceBuffer();
     VirtualCPU_Cleanup(&cpu);
     printf("Trace %s (RAX = 0x%llx)\n", ok ? "complete" : "incomplete",

@@ -7,7 +7,6 @@ void VirtualCPU_Init(VirtualCPU* cpu, uint64_t stack_size) {
     cpu->stack_size = stack_size;
     cpu->stack_base = (uint8_t*)VirtualAlloc(nullptr, stack_size,
                        MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    cpu->shadow_null = new uint8_t[65536]();  // 64KB, zero-initialized
     cpu->regs[VCPU_RSP] = reinterpret_cast<uint64_t>(cpu->stack_base) + stack_size;
     cpu->regs[VCPU_RSP] -= 8;
     *reinterpret_cast<uint64_t*>(cpu->regs[VCPU_RSP]) = 0;
@@ -18,7 +17,5 @@ void VirtualCPU_Init(VirtualCPU* cpu, uint64_t stack_size) {
 void VirtualCPU_Cleanup(VirtualCPU* cpu) {
     if (cpu->stack_base) VirtualFree(cpu->stack_base, 0, MEM_RELEASE);
     cpu->stack_base = nullptr;
-    delete[] cpu->shadow_null;
-    cpu->shadow_null = nullptr;
     cpu->stack_size = 0;
 }
