@@ -3,6 +3,7 @@ add_library(vmtracer STATIC
     virtual_memory.cpp
     trace_writer.cpp
     trace_callback.cpp
+    trace_buffer.cpp
     decoder.cpp
     jit_compiler.cpp
     execution_engine.cpp

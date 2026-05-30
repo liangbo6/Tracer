@@ -11,6 +11,7 @@ struct VirtualCPU {
     uint8_t* stack_base;
     uint64_t stack_size;
     VirtualMemory* mem;
+    uint8_t* shadow_null;   // 64KB buffer for NULL-page remapping
 };
 
 enum VirtualCPURegister {

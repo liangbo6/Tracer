@@ -9,6 +9,7 @@
 
 constexpr size_t kRipOffset   = offsetof(VirtualCPU, rip);
 constexpr size_t kFlagsOffset = offsetof(VirtualCPU, flags);
+constexpr size_t kShadowNull  = offsetof(VirtualCPU, shadow_null);
 
 using namespace asmjit;
 using namespace asmjit::x86;
@@ -130,6 +131,14 @@ static void EmitComputeAddress(Assembler& a, const DecodedInstr& instr) {
             a.add(rdx, static_cast<uint64_t>(instr.mem_disp));
         }
     }
+    // Remap NULL-page addresses (0-64KB) to shadow buffer
+    Label done = a.new_label();
+    a.cmp(rdx, 0x10000);
+    a.jae(done);
+    a.mov(rax, ptr(rcx, static_cast<int>(kShadowNull)));
+    a.add(rax, rdx);
+    a.mov(rdx, rax);
+    a.bind(done);
 }
 
 static void EmitMovRegMem(Assembler& a, int dst_reg, const DecodedInstr& instr) {
@@ -903,7 +912,7 @@ JITCompiler::~JITCompiler() {
 }
 
 TraceletFunc JITCompiler::Compile(const std::vector<DecodedInstr>& block, uint64_t next_rip,
-                                   const char* const* text_ptrs) {
+                                   const char* const* text_ptrs, bool tracing) {
     auto* rt = static_cast<JitRuntime*>(rt_);
 
     CodeHolder code;
@@ -1204,7 +1213,9 @@ TraceletFunc JITCompiler::Compile(const std::vector<DecodedInstr>& block, uint64
                 EmitXchgRegReg(a, instr.reg_ids[0], instr.reg_ids[1], sz);
             }
         }
-        EmitTraceCall(a, instr.addr, text_ptrs ? text_ptrs[i] : instr.text.c_str());
+        if (tracing) {
+            EmitTraceCall(a, instr.addr, text_ptrs ? text_ptrs[i] : instr.text.c_str());
+        }
     }
 
     const auto& last = block.back();
