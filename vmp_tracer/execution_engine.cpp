@@ -126,7 +126,10 @@ bool ExecutionEngine::ExecutePE(VirtualCPU* cpu) {
 
             uint64_t next = decoded.back().addr + decoded.back().length;
             auto* fn = jit_->Compile(decoded, next, texts.data(), tracing_);
-            if (!fn) return false;
+            if (!fn) {
+                if (cpu->rip == 0x1400011b4) printf("[DBG] Compile FAIL at 0x11b4, %zu instrs\n", decoded.size());
+                return false;
+            }
 
             size_t blen = decoded.back().addr + decoded.back().length - cpu->rip;
             cache_.emplace(cpu->rip,
@@ -144,5 +147,6 @@ bool ExecutionEngine::ExecutePE(VirtualCPU* cpu) {
         CheckTraceStart();
         if (g_trace_buffer) g_trace_buffer->TryFlush();
     }
+
     return true;
 }

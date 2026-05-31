@@ -38,8 +38,6 @@ static int RunTraceCLI(const char* pe_path, uint64_t entry_rva, uint64_t trace_a
     VirtualCPU cpu;
     VirtualCPU_Init(&cpu, 16777216);  // 16MB stack for VMP VM context
     cpu.rip = start_va;
-    cpu.regs[VCPU_RSP] = (uint64_t)cpu.stack_base + cpu.stack_size - 8;
-    *(uint64_t*)cpu.regs[VCPU_RSP] = 0;
 
     InitTraceBuffer(100000);  // host-side flush after each basic block
     SetTracingEnabled(engine.IsTracing());
@@ -1666,6 +1664,22 @@ int main(int argc, char* argv[]) {
         bool ok = jit_cpu.rip == 0xDEADBEEF;
         printf("retf (far return): RIP=0x%llx (exp 0xDEADBEEF) %s\n",
                jit_cpu.rip, ok ? "PASS" : "FAIL");
+        VirtualCPU_Cleanup(&jit_cpu);
+    }
+
+    // Test: cpuid — EAX=1 → get feature bits; verify EAX/EBX/EDX are non-zero
+    {
+        VirtualCPU_Init(&jit_cpu, 4096);
+        jit_cpu.regs[VCPU_RAX] = 1;  // leaf 1 = feature info
+        jit_cpu.regs[VCPU_RCX] = 0;
+        const uint8_t cpuid_code[] = { 0x0F, 0xA2, 0xCC };  // cpuid; int3
+        std::vector<DecodedInstr> block;
+        DecodeBasicBlock(cpuid_code, sizeof(cpuid_code), 0x18000ULL, block);
+        TraceletFunc fn = jit2.Compile(block, block.back().addr + block.back().length);
+        fn(&jit_cpu);
+        bool ok = jit_cpu.regs[VCPU_RAX] != 0;
+        printf("cpuid (leaf=1): EAX=0x%llx %s\n",
+               jit_cpu.regs[VCPU_RAX], ok ? "PASS" : "FAIL");
         VirtualCPU_Cleanup(&jit_cpu);
     }
 

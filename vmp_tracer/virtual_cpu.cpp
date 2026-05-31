@@ -13,11 +13,14 @@ void VirtualCPU_Init(VirtualCPU* cpu, uint64_t stack_size) {
                (unsigned long long)stack_size);
         return;
     }
-    // Set up RSP at top of stack, write sentinel 0 as return address.
-    // Execution stops naturally when a RET pops this 0 into cpu->rip.
-    cpu->regs[VCPU_RSP] = reinterpret_cast<uint64_t>(cpu->stack_base) + stack_size;
+    // Set up RSP near top of stack with headroom for [RSP+offset] access.
+    // CRT startup code uses [RSP+0x40] and [RSP+0x50] before sub rsp.
+    // Without headroom these writes go past the committed stack and crash.
+    uint64_t headroom = stack_size > 0x2000 ? 0x2000 : (stack_size / 4);
+    cpu->regs[VCPU_RSP] = reinterpret_cast<uint64_t>(cpu->stack_base)
+                          + stack_size - headroom;
     cpu->regs[VCPU_RSP] -= 8;
-    *reinterpret_cast<uint64_t*>(cpu->regs[VCPU_RSP]) = 0;
+    *reinterpret_cast<uint64_t*>(cpu->regs[VCPU_RSP]) = 0;  // sentinel return address
     cpu->rip = 0;
     cpu->flags = 0;
 }

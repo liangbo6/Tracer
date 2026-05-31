@@ -1401,6 +1401,33 @@ static void EmitLahf(Assembler& a) {
     a.mov(VReg(VCPU_RAX), rax);
 }
 
+// cpuid: query CPU features. Loads EAX/ECX from VirtualCPU, executes native
+// CPUID on the host, and stores EAX/EBX/ECX/EDX results back to VirtualCPU.
+// RCX (VirtualCPU*) is saved/restored because cpuid clobbers ecx (and rbx, rdx).
+static void EmitCpuid(Assembler& a) {
+    a.push(rcx);   // save VirtualCPU*
+    a.mov(eax, dword_ptr(rcx, VCPU_RAX * 8));
+    a.mov(ecx, dword_ptr(rcx, VCPU_RCX * 8));
+    a.cpuid();     // clobbers eax, ebx, ecx, edx
+    a.mov(r8d, ecx);   // save cpuid ecx result before popping rcx
+    a.pop(rcx);         // restore VirtualCPU*
+    a.mov(dword_ptr(rcx, VCPU_RAX * 8), eax);
+    a.mov(dword_ptr(rcx, VCPU_RBX * 8), ebx);
+    a.mov(dword_ptr(rcx, VCPU_RCX * 8), r8d);
+    a.mov(dword_ptr(rcx, VCPU_RDX * 8), edx);
+}
+
+// xgetbv: read extended control register XCR[ECX] into EDX:EAX.
+// Used by CRT to detect AVX support (reads XCR0).
+static void EmitXgetbv(Assembler& a) {
+    a.push(rcx);
+    a.mov(ecx, dword_ptr(rcx, VCPU_RCX * 8));
+    a.xgetbv();       // ECX = XCR index (unchanged by xgetbv)
+    a.pop(rcx);
+    a.mov(dword_ptr(rcx, VCPU_RAX * 8), eax);
+    a.mov(dword_ptr(rcx, VCPU_RDX * 8), edx);
+}
+
 static void EmitStosb(Assembler& a, int rep_prefix) {
     a.mov(rdx, VReg(VCPU_RDI));
     a.mov(r8, ptr(rcx, static_cast<int>(kFlagsOffset)));
@@ -2088,6 +2115,10 @@ TraceletFunc JITCompiler::Compile(const std::vector<DecodedInstr>& block, uint64
             EmitCbwCwdeCdqe(a, 8);
         } else if (instr.mnemonic == "lahf") {
             EmitLahf(a);
+        } else if (instr.mnemonic == "cpuid") {
+            EmitCpuid(a);
+        } else if (instr.mnemonic == "xgetbv") {
+            EmitXgetbv(a);
         } else if (instr.mnemonic == "stosb") {
             EmitStosb(a, instr.rep_prefix);
         } else if (instr.mnemonic == "stosw") {
