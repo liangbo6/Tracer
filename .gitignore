@@ -6,6 +6,7 @@ cmake-build-*/
 logs/
 out/
 test_x64/hello*
+hello_world*.txt
 *.obj
 *.lib
 *.exp
