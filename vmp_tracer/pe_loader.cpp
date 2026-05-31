@@ -1,3 +1,15 @@
+// pe_loader.cpp — PE32+ loader for Windows x64 executables.
+//
+// Load pipeline:
+//   ParseHeaders  → PE signature, section table, image size
+//   MapSections   → VirtualAlloc at preferred base, copy section data
+//   ResolveImports → LoadLibraryA + GetProcAddress for each import
+//   ApplyRelocations → IMAGE_REL_BASED_DIR64 fixups if actual_base != image_base
+//
+// After loading, the PE is executable via direct pointer dereference
+// (reinterpret_cast<const uint8_t*>(virtual_address)) because all sections
+// are mapped with PAGE_EXECUTE_READWRITE.
+
 #include "pe_loader.h"
 #include <cstring>
 #include <cstdio>

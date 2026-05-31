@@ -1,7 +1,11 @@
+// virtual_memory.cpp — Paged virtual memory for SMC tracking and emulated memory access.
+
 #include "virtual_memory.h"
 #include <cstring>
 #include <algorithm>
 
+// Map a data region by copying it page-by-page into the virtual address space.
+// Handles non-page-aligned base addresses by copying partial pages correctly.
 void VirtualMemory::MapRegion(uint64_t base_addr, const uint8_t* data, size_t size) {
     uint64_t start_page = base_addr >> 12;
     uint64_t end_page = (base_addr + size + 4095) >> 12;

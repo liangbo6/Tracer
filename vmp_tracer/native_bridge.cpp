@@ -1,3 +1,30 @@
+// native_bridge.cpp — JIT trampolines for native DLL calls.
+//
+// Trampoline flow:
+//   push rbx-r15              — save non-volatile registers on real stack
+//   mov r15, rcx              — save VirtualCPU* in r15
+//   mov r12, rsp              — save real RSP in r12
+//   mov rax, [r15+RSP*8]     — read simulated RSP
+//   mov rbx, [rax]           — pre-read return address from simulated stack
+//   add rax, 8               — pop return address from simulated RSP
+//   mov [r15+RSP*8], rax     — save back simulated RSP
+//   ... load arg regs (rcx, rdx, r8, r9) from VirtualCPU ...
+//   mov rsp, [r15+RSP*8]     — switch to simulated RSP
+//   and rsp, -16             — force 16-byte alignment
+//   sub rsp, 0x28            — allocate shadow space
+//   ... load non-volatile regs (rbp, rsi, rdi, r13, r14) from VirtualCPU ...
+//   mov rax, target          — load function pointer
+//   call rax                  — call the native DLL function
+//   add rsp, 0x28            — unwind shadow space
+//   mov [r15+RSP*8], rsp     — save simulated RSP
+//   mov rsp, r12             — restore real RSP
+//   ... store volatile regs (rax, rcx, rdx, r8, r9, r10, r11) ...
+//   pushfq; pop rax          — capture native flags
+//   mov [r15+flags_off], rax — store flags to VirtualCPU
+//   mov [r15+rip_off], rbx   — set cpu->rip = saved return address
+//   pop r15-rbx              — restore non-volatile registers from real stack
+//   ret
+
 #include "native_bridge.h"
 #include "virtual_cpu.h"
 #include <asmjit/core.h>
@@ -22,12 +49,6 @@ bool NativeBridge::IsInCodeRange(uint64_t va) const {
     return va >= code_base_ && va < code_end_;
 }
 
-// Generate a JIT trampoline that:
-// 1. Receives VirtualCPU* in rcx
-// 2. Loads registers from VirtualCPU
-// 3. Calls the target DLL function
-// 4. Stores modified registers back
-// 5. Pops simulated return address, sets cpu->rip
 NativeBridge::NativeCallFunc NativeBridge::GetOrCreateTrampoline(uint64_t target) {
     auto it = trampolines_.find(target);
     if (it != trampolines_.end()) return it->second;
@@ -37,7 +58,7 @@ NativeBridge::NativeCallFunc NativeBridge::GetOrCreateTrampoline(uint64_t target
     code.init(rt->environment());
     x86::Assembler a(&code);
 
-    // Save non-volatile registers
+    // Save non-volatile registers on real stack
     a.push(rbx);
     a.push(rbp);
     a.push(rsi);
@@ -47,37 +68,50 @@ NativeBridge::NativeCallFunc NativeBridge::GetOrCreateTrampoline(uint64_t target
     a.push(r14);
     a.push(r15);
 
-    // Save VirtualCPU* in r15
+    // Save VirtualCPU* in r15 and real RSP in r12
     a.mov(r15, rcx);
+    a.mov(r12, rsp);
 
-    // Load argument registers from VirtualCPU structure
-    // RCX = first arg (regs[1])
+    // Read return address from simulated stack before switching RSP.
+    // EmitCallIndirect pushed return address to the top of the simulated stack.
+    // Must read it BEFORE the RSP switch because the shadow space allocation
+    // (sub rsp, 0x28) would overwrite it on the simulated stack.
+    a.mov(rax, qword_ptr(r15, 4 * 8)); // rax = simulated RSP
+    a.mov(rbx, qword_ptr(rax));         // rbx = return address (saved in non-volatile)
+
+    // Advance simulated RSP past the return address (pop it off)
+    a.add(rax, 8);
+    a.mov(qword_ptr(r15, 4 * 8), rax); // cpu->regs[VCPU_RSP] += 8
+
+    // Load argument registers from VirtualCPU (before RSP switch because
+    // VReg uses rcx as base, and rcx will be overwritten by VirtualCPU_RCX)
     a.mov(rcx, qword_ptr(r15, 1 * 8));
-    // RDX = second arg (regs[2])
     a.mov(rdx, qword_ptr(r15, 2 * 8));
-    // R8 = third arg (regs[8])
     a.mov(r8,  qword_ptr(r15, 8 * 8));
-    // R9 = fourth arg (regs[9])
     a.mov(r9,  qword_ptr(r15, 9 * 8));
 
-    // Load other non-volatile registers
-    a.mov(rbx, qword_ptr(r15, 3 * 8));
+    // Switch to simulated stack, ensure 16-byte alignment, allocate shadow space
+    a.mov(rsp, qword_ptr(r15, 4 * 8));
+    a.and_(rsp, -16);             // Force 16-byte alignment
+    a.sub(rsp, 0x28);             // Shadow space (32 bytes = 4 register homes)
+
+    // Load other non-volatile registers from VirtualCPU
     a.mov(rbp, qword_ptr(r15, 5 * 8));
     a.mov(rsi, qword_ptr(r15, 6 * 8));
     a.mov(rdi, qword_ptr(r15, 7 * 8));
-    a.mov(r12, qword_ptr(r15, 12 * 8));
     a.mov(r13, qword_ptr(r15, 13 * 8));
     a.mov(r14, qword_ptr(r15, 14 * 8));
-
-    // Allocate shadow space on real stack (32 bytes + alignment)
-    a.sub(rsp, 0x28);
 
     // Load target address and call
     a.mov(rax, target);
     a.call(rax);
 
-    // Restore stack
+    // Unwind shadow space, store simulated RSP back to VirtualCPU
     a.add(rsp, 0x28);
+    a.mov(qword_ptr(r15, 4 * 8), rsp);
+
+    // Restore real RSP
+    a.mov(rsp, r12);
 
     // Store volatile registers back to VirtualCPU
     a.mov(qword_ptr(r15, 0 * 8),  rax);  // Return value
@@ -91,19 +125,13 @@ NativeBridge::NativeCallFunc NativeBridge::GetOrCreateTrampoline(uint64_t target
     // Save flags
     a.pushfq();
     a.pop(rax);
-    // flags offset: regs[16] (128) + rip (8) = 136
+    // flags offset: regs[16] (128 bytes) + rip (8 bytes) = 136
     a.mov(qword_ptr(r15, 136), rax);
 
-    // Handle simulated return address:
-    // The JIT's EmitCallIndirect pushed return address to simulated stack
-    // Read it, pop simulated RSP, set cpu->rip
-    a.mov(rax, qword_ptr(r15, 4 * 8));   // rax = simulated RSP
-    a.mov(rcx, qword_ptr(rax));           // rcx = return address
-    a.add(rax, 8);                         // RSP += 8
-    a.mov(qword_ptr(r15, 4 * 8), rax);    // save simulated RSP
-    a.mov(qword_ptr(r15, 128), rcx);      // cpu->rip = return address
+    // Set cpu->rip from saved return address (was stashed in rbx at entry)
+    a.mov(qword_ptr(r15, 128), rbx);
 
-    // Restore non-volatile registers
+    // Restore non-volatile registers (reverse push order)
     a.pop(r15);
     a.pop(r14);
     a.pop(r13);

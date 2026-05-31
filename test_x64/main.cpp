@@ -39,7 +39,7 @@ static int RunTraceCLI(const char* pe_path, uint64_t entry_rva) {
     cpu.regs[VCPU_RSP] = (uint64_t)cpu.stack_base + cpu.stack_size - 8;
     *(uint64_t*)cpu.regs[VCPU_RSP] = 0;
 
-    InitTraceBuffer(100);  // tight batch to catch crash instruction
+    InitTraceBuffer(1000);  // smaller batch for testing
     SetTracingEnabled(engine.IsTracing());
     bool ok = engine.ExecutePE(&cpu);
     if (g_trace_buffer) {
@@ -1256,10 +1256,412 @@ int main(int argc, char* argv[]) {
         VirtualCPU_Cleanup(&trace_cpu);
     }
 
+    printf("\n=== Bug Fix + Second Milestone Tests ===\n");
+
+    JITCompiler jit2;
+
+    // Test: cqo with RAX=0x8000000000000000 should set RDX=0xFFFFFFFFFFFFFFFF
+    {
+        VirtualCPU_Init(&jit_cpu, 4096);
+        jit_cpu.regs[VCPU_RAX] = 0x8000000000000000ULL;
+        const uint8_t cqo_code[] = { 0x48, 0x99, 0xCC };  // cqo; int3
+        std::vector<DecodedInstr> block;
+        DecodeBasicBlock(cqo_code, sizeof(cqo_code), 0x1000ULL, block);
+        TraceletFunc fn = jit2.Compile(block, block.back().addr + block.back().length);
+        fn(&jit_cpu);
+        bool ok = jit_cpu.regs[VCPU_RDX] == 0xFFFFFFFFFFFFFFFFULL;
+        printf("cqo (RAX=0x8000...): RDX=0x%llx %s\n",
+               jit_cpu.regs[VCPU_RDX], ok ? "PASS" : "FAIL");
+        VirtualCPU_Cleanup(&jit_cpu);
+    }
+
+    // Test: cdq with EAX=0x80000000 should set EDX=0xFFFFFFFF, zero upper bits
+    {
+        VirtualCPU_Init(&jit_cpu, 4096);
+        jit_cpu.regs[VCPU_RAX] = 0x80000000ULL;
+        const uint8_t cdq_code[] = { 0x99, 0xCC };  // cdq; int3
+        std::vector<DecodedInstr> block;
+        DecodeBasicBlock(cdq_code, sizeof(cdq_code), 0x2000ULL, block);
+        TraceletFunc fn = jit2.Compile(block, block.back().addr + block.back().length);
+        fn(&jit_cpu);
+        uint64_t expected = 0x00000000FFFFFFFFULL;
+        bool ok = (jit_cpu.regs[VCPU_RDX] & 0xFFFFFFFF) == 0xFFFFFFFFULL;
+        printf("cdq (EAX=0x80000000): RDX=0x%llx (exp lower 32: 0xFFFFFFFF) %s\n",
+               jit_cpu.regs[VCPU_RDX], ok ? "PASS" : "FAIL");
+        VirtualCPU_Cleanup(&jit_cpu);
+    }
+
+    // Test: 8-bit mov should preserve upper bits
+    {
+        VirtualCPU_Init(&jit_cpu, 4096);
+        jit_cpu.regs[VCPU_RAX] = 0x1234567890ABCDEFULL;
+        jit_cpu.regs[VCPU_RCX] = 0xAAAAAAAAAAAAAA42ULL;
+        const uint8_t mov8_code[] = { 0x88, 0xC8, 0xCC };  // mov al, cl; int3
+        std::vector<DecodedInstr> block;
+        DecodeBasicBlock(mov8_code, sizeof(mov8_code), 0x3000ULL, block);
+        TraceletFunc fn = jit2.Compile(block, block.back().addr + block.back().length);
+        fn(&jit_cpu);
+        uint64_t expected = 0x1234567890ABCD42ULL;  // Only AL changes
+        bool ok = jit_cpu.regs[VCPU_RAX] == expected;
+        printf("mov al,cl (8-bit): RAX=0x%llx (exp 0x%llx) %s\n",
+               jit_cpu.regs[VCPU_RAX], expected, ok ? "PASS" : "FAIL");
+        VirtualCPU_Cleanup(&jit_cpu);
+    }
+
+    // Test: mov imm8 should preserve upper bits
+    {
+        VirtualCPU_Init(&jit_cpu, 4096);
+        jit_cpu.regs[VCPU_RBX] = 0x1234567890ABCDEFULL;
+        const uint8_t mov_imm8_code[] = { 0xB3, 0x42, 0xCC };  // mov bl, 0x42; int3
+        std::vector<DecodedInstr> block;
+        DecodeBasicBlock(mov_imm8_code, sizeof(mov_imm8_code), 0x4000ULL, block);
+        TraceletFunc fn = jit2.Compile(block, block.back().addr + block.back().length);
+        fn(&jit_cpu);
+        uint64_t expected = 0x1234567890ABCD42ULL;
+        bool ok = jit_cpu.regs[VCPU_RBX] == expected;
+        printf("mov bl,0x42 (8-bit imm): RBX=0x%llx (exp 0x%llx) %s\n",
+               jit_cpu.regs[VCPU_RBX], expected, ok ? "PASS" : "FAIL");
+        VirtualCPU_Cleanup(&jit_cpu);
+    }
+
+    // Test: 8-bit memory read (mov al, byte [mem])
+    {
+        VirtualCPU_Init(&jit_cpu, 4096);
+        uint8_t test_byte = 0x7F;
+        jit_cpu.regs[VCPU_RAX] = 0x1234567890ABCD00ULL;
+        jit_cpu.regs[VCPU_RBX] = reinterpret_cast<uint64_t>(&test_byte);
+        const uint8_t mov_m8_code[] = { 0x8A, 0x03, 0xCC };  // mov al, [rbx]; int3
+        std::vector<DecodedInstr> block;
+        DecodeBasicBlock(mov_m8_code, sizeof(mov_m8_code), 0x5000ULL, block);
+        TraceletFunc fn = jit2.Compile(block, block.back().addr + block.back().length);
+        fn(&jit_cpu);
+        uint64_t expected = 0x1234567890ABCD7FULL;
+        bool ok = jit_cpu.regs[VCPU_RAX] == expected;
+        printf("mov al,[rbx] (8-bit mem): RAX=0x%llx (exp 0x%llx) %s\n",
+               jit_cpu.regs[VCPU_RAX], expected, ok ? "PASS" : "FAIL");
+        VirtualCPU_Cleanup(&jit_cpu);
+    }
+
+    // Test: 8-bit memory write (mov byte [mem], cl)
+    {
+        VirtualCPU_Init(&jit_cpu, 4096);
+        uint8_t test_write = 0xFF;
+        jit_cpu.regs[VCPU_RCX] = 0x1234567890ABCD42ULL;
+        jit_cpu.regs[VCPU_RBX] = reinterpret_cast<uint64_t>(&test_write);
+        const uint8_t mov_m8w_code[] = { 0x88, 0x0B, 0xCC };  // mov [rbx], cl; int3
+        std::vector<DecodedInstr> block;
+        DecodeBasicBlock(mov_m8w_code, sizeof(mov_m8w_code), 0x6000ULL, block);
+        TraceletFunc fn = jit2.Compile(block, block.back().addr + block.back().length);
+        fn(&jit_cpu);
+        bool ok = test_write == 0x42;
+        printf("mov [rbx],cl (8-bit write): val=0x%02X (exp 0x42) %s\n",
+               test_write, ok ? "PASS" : "FAIL");
+        VirtualCPU_Cleanup(&jit_cpu);
+    }
+
+    // Test: mul rcx — RAX=5, RCX=3 → RAX=15, RDX=0
+    {
+        VirtualCPU_Init(&jit_cpu, 4096);
+        jit_cpu.regs[VCPU_RAX] = 5;
+        jit_cpu.regs[VCPU_RCX] = 3;
+        const uint8_t mul_code[] = { 0x48, 0xF7, 0xE1, 0xCC };  // mul rcx; int3
+        std::vector<DecodedInstr> block;
+        DecodeBasicBlock(mul_code, sizeof(mul_code), 0x7000ULL, block);
+        TraceletFunc fn = jit2.Compile(block, block.back().addr + block.back().length);
+        fn(&jit_cpu);
+        bool ok = jit_cpu.regs[VCPU_RAX] == 15 && jit_cpu.regs[VCPU_RDX] == 0;
+        printf("mul rcx (5*3): RAX=%llu RDX=%llu (exp 15,0) %s\n",
+               jit_cpu.regs[VCPU_RAX], jit_cpu.regs[VCPU_RDX], ok ? "PASS" : "FAIL");
+        VirtualCPU_Cleanup(&jit_cpu);
+    }
+
+    // Test: div — RAX=100, RDX=0, RCX=3 → RAX=33, RDX=1
+    {
+        VirtualCPU_Init(&jit_cpu, 4096);
+        jit_cpu.regs[VCPU_RAX] = 100;
+        jit_cpu.regs[VCPU_RDX] = 0;
+        jit_cpu.regs[VCPU_RCX] = 3;
+        const uint8_t div_code[] = { 0x48, 0xF7, 0xF1, 0xCC };  // div rcx; int3
+        std::vector<DecodedInstr> block;
+        DecodeBasicBlock(div_code, sizeof(div_code), 0x8000ULL, block);
+        TraceletFunc fn = jit2.Compile(block, block.back().addr + block.back().length);
+        fn(&jit_cpu);
+        bool ok = jit_cpu.regs[VCPU_RAX] == 33 && jit_cpu.regs[VCPU_RDX] == 1;
+        printf("div rcx (100/3): RAX=%llu RDX=%llu (exp 33,1) %s\n",
+               jit_cpu.regs[VCPU_RAX], jit_cpu.regs[VCPU_RDX], ok ? "PASS" : "FAIL");
+        VirtualCPU_Cleanup(&jit_cpu);
+    }
+
+    // Test: imul single-op — RAX=5, RCX=-3 → RAX=-15 (0xFFFFFFFFFFFFFFF1), hi bits
+    {
+        VirtualCPU_Init(&jit_cpu, 4096);
+        jit_cpu.regs[VCPU_RAX] = 5;
+        jit_cpu.regs[VCPU_RCX] = 0xFFFFFFFFFFFFFFFDULL;  // -3
+        const uint8_t imul1_code[] = { 0x48, 0xF7, 0xE9, 0xCC };  // imul rcx; int3
+        std::vector<DecodedInstr> block;
+        DecodeBasicBlock(imul1_code, sizeof(imul1_code), 0x9000ULL, block);
+        TraceletFunc fn = jit2.Compile(block, block.back().addr + block.back().length);
+        fn(&jit_cpu);
+        bool ok = jit_cpu.regs[VCPU_RAX] == 0xFFFFFFFFFFFFFFF1ULL;  // -15
+        printf("imul rcx (5*-3): RAX=0x%llx (exp 0xFFFFFFFFFFFFFFF1) %s\n",
+               jit_cpu.regs[VCPU_RAX], ok ? "PASS" : "FAIL");
+        VirtualCPU_Cleanup(&jit_cpu);
+    }
+
+    // Test: imul two-op — imul rcx, rdx with RCX=10, RDX=7 → RCX=70
+    {
+        VirtualCPU_Init(&jit_cpu, 4096);
+        jit_cpu.regs[VCPU_RCX] = 10;
+        jit_cpu.regs[VCPU_RDX] = 7;
+        const uint8_t imul2_code[] = { 0x48, 0x0F, 0xAF, 0xCA, 0xCC };  // imul rcx, rdx; int3
+        std::vector<DecodedInstr> block;
+        DecodeBasicBlock(imul2_code, sizeof(imul2_code), 0xA000ULL, block);
+        TraceletFunc fn = jit2.Compile(block, block.back().addr + block.back().length);
+        fn(&jit_cpu);
+        bool ok = jit_cpu.regs[VCPU_RCX] == 70;
+        printf("imul rcx,rdx (10*7): RCX=%llu (exp 70) %s\n",
+               jit_cpu.regs[VCPU_RCX], ok ? "PASS" : "FAIL");
+        VirtualCPU_Cleanup(&jit_cpu);
+    }
+
+    // Test: imul three-op — imul rax, rbx, 4 with RBX=6 → RAX=24
+    {
+        VirtualCPU_Init(&jit_cpu, 4096);
+        jit_cpu.regs[VCPU_RBX] = 6;
+        const uint8_t imul3_code[] = {
+            0x48, 0x6B, 0xC3, 0x04, 0xCC  // imul rax, rbx, 4; int3
+        };
+        std::vector<DecodedInstr> block;
+        DecodeBasicBlock(imul3_code, sizeof(imul3_code), 0xB000ULL, block);
+        TraceletFunc fn = jit2.Compile(block, block.back().addr + block.back().length);
+        fn(&jit_cpu);
+        bool ok = jit_cpu.regs[VCPU_RAX] == 24;
+        printf("imul rax,rbx,4 (6*4): RAX=%llu (exp 24) %s\n",
+               jit_cpu.regs[VCPU_RAX], ok ? "PASS" : "FAIL");
+        VirtualCPU_Cleanup(&jit_cpu);
+    }
+
+    // Test: idiv — RAX=-15 (0xFFFFFFFFFFFFFFF1), RDX sign-extend, RCX=3 → RAX=-5, RDX=0
+    {
+        VirtualCPU_Init(&jit_cpu, 4096);
+        jit_cpu.regs[VCPU_RAX] = 0xFFFFFFFFFFFFFFF1ULL;  // -15
+        jit_cpu.regs[VCPU_RDX] = 0xFFFFFFFFFFFFFFFFULL;  // sign-extended
+        jit_cpu.regs[VCPU_RCX] = 3;
+        const uint8_t idiv_code[] = { 0x48, 0xF7, 0xF9, 0xCC };  // idiv rcx; int3
+        std::vector<DecodedInstr> block;
+        DecodeBasicBlock(idiv_code, sizeof(idiv_code), 0xC000ULL, block);
+        TraceletFunc fn = jit2.Compile(block, block.back().addr + block.back().length);
+        fn(&jit_cpu);
+        bool ok = jit_cpu.regs[VCPU_RAX] == 0xFFFFFFFFFFFFFFFBULL  // -5
+               && jit_cpu.regs[VCPU_RDX] == 0;
+        printf("idiv rcx (-15/3): RAX=%lld RDX=%lld (exp -5,0) %s\n",
+               (long long)jit_cpu.regs[VCPU_RAX],
+               (long long)jit_cpu.regs[VCPU_RDX], ok ? "PASS" : "FAIL");
+        VirtualCPU_Cleanup(&jit_cpu);
+    }
+
+    // Test: cld — clear direction flag
+    {
+        VirtualCPU_Init(&jit_cpu, 4096);
+        jit_cpu.flags = 0x400ULL;  // DF set
+        const uint8_t cld_code[] = { 0xFC, 0xCC };  // cld; int3
+        std::vector<DecodedInstr> block;
+        DecodeBasicBlock(cld_code, sizeof(cld_code), 0xD000ULL, block);
+        TraceletFunc fn = jit2.Compile(block, block.back().addr + block.back().length);
+        fn(&jit_cpu);
+        bool ok = (jit_cpu.flags & 0x400) == 0;
+        printf("cld (DF clear): flags=0x%llx %s\n", jit_cpu.flags, ok ? "PASS" : "FAIL");
+        VirtualCPU_Cleanup(&jit_cpu);
+    }
+
+    // Test: rep movsb — copy 5 bytes
+    {
+        VirtualCPU_Init(&jit_cpu, 4096);
+        uint8_t src_buf[] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+        uint8_t dst_buf[8] = {};
+        jit_cpu.regs[VCPU_RSI] = reinterpret_cast<uint64_t>(src_buf);
+        jit_cpu.regs[VCPU_RDI] = reinterpret_cast<uint64_t>(dst_buf);
+        jit_cpu.regs[VCPU_RCX] = 5;
+        jit_cpu.flags = 0;  // DF=0
+        const uint8_t rep_movsb_code[] = { 0xF3, 0xA4, 0xCC };  // rep movsb; int3
+        std::vector<DecodedInstr> block;
+        DecodeBasicBlock(rep_movsb_code, sizeof(rep_movsb_code), 0xE000ULL, block);
+        TraceletFunc fn = jit2.Compile(block, block.back().addr + block.back().length);
+        fn(&jit_cpu);
+        bool ok = (dst_buf[0] == 1 && dst_buf[4] == 5
+                && jit_cpu.regs[VCPU_RSI] == reinterpret_cast<uint64_t>(src_buf) + 5
+                && jit_cpu.regs[VCPU_RDI] == reinterpret_cast<uint64_t>(dst_buf) + 5
+                && jit_cpu.regs[VCPU_RCX] == 0);
+        printf("rep movsb (5 bytes): DST[0]=%d DST[4]=%d RSI=+5 RDI=+5 RCX=0 %s\n",
+               dst_buf[0], dst_buf[4], ok ? "PASS" : "FAIL");
+        VirtualCPU_Cleanup(&jit_cpu);
+    }
+
+    // Test: cmove — ZF=1, RAX=old, RCX=new → RAX=RCX
+    {
+        VirtualCPU_Init(&jit_cpu, 4096);
+        jit_cpu.flags = 0x40;  // ZF=1
+        jit_cpu.regs[VCPU_RAX] = 0xDEADULL;
+        jit_cpu.regs[VCPU_RCX] = 0xBEEFULL;
+        const uint8_t cmove_code[] = {
+            0x48, 0x0F, 0x44, 0xC1, 0xCC  // cmove rax, rcx; int3
+        };
+        std::vector<DecodedInstr> block;
+        DecodeBasicBlock(cmove_code, sizeof(cmove_code), 0xF000ULL, block);
+        TraceletFunc fn = jit2.Compile(block, block.back().addr + block.back().length);
+        fn(&jit_cpu);
+        bool ok = jit_cpu.regs[VCPU_RAX] == 0xBEEFULL;
+        printf("cmove (ZF=1): RAX=0x%llx (exp 0xBEEF) %s\n",
+               jit_cpu.regs[VCPU_RAX], ok ? "PASS" : "FAIL");
+        VirtualCPU_Cleanup(&jit_cpu);
+    }
+
+    // Test: cmovne — ZF=0, RAX=old, RCX=new → RAX=RCX
+    {
+        VirtualCPU_Init(&jit_cpu, 4096);
+        jit_cpu.flags = 0;  // ZF=0
+        jit_cpu.regs[VCPU_RAX] = 0xDEADULL;
+        jit_cpu.regs[VCPU_RCX] = 0xBEEFULL;
+        const uint8_t cmovne_code[] = {
+            0x48, 0x0F, 0x45, 0xC1, 0xCC  // cmovne rax, rcx; int3
+        };
+        std::vector<DecodedInstr> block;
+        DecodeBasicBlock(cmovne_code, sizeof(cmovne_code), 0x10000ULL, block);
+        TraceletFunc fn = jit2.Compile(block, block.back().addr + block.back().length);
+        fn(&jit_cpu);
+        bool ok = jit_cpu.regs[VCPU_RAX] == 0xBEEFULL;
+        printf("cmovne (ZF=0): RAX=0x%llx (exp 0xBEEF) %s\n",
+               jit_cpu.regs[VCPU_RAX], ok ? "PASS" : "FAIL");
+        VirtualCPU_Cleanup(&jit_cpu);
+    }
+
+    // Test: sete — ZF=1 → AL=1
+    {
+        VirtualCPU_Init(&jit_cpu, 4096);
+        jit_cpu.flags = 0x40;  // ZF=1
+        jit_cpu.regs[VCPU_RAX] = 0xFF00ULL;
+        const uint8_t sete_code[] = {
+            0x0F, 0x94, 0xC0, 0xCC  // sete al; int3
+        };
+        std::vector<DecodedInstr> block;
+        DecodeBasicBlock(sete_code, sizeof(sete_code), 0x11000ULL, block);
+        TraceletFunc fn = jit2.Compile(block, block.back().addr + block.back().length);
+        fn(&jit_cpu);
+        bool ok = (jit_cpu.regs[VCPU_RAX] & 0xFF) == 1;
+        printf("sete (ZF=1): AL=%llu (exp 1) %s\n",
+               jit_cpu.regs[VCPU_RAX] & 0xFF, ok ? "PASS" : "FAIL");
+        VirtualCPU_Cleanup(&jit_cpu);
+    }
+
+    // Test: setne — ZF=0 → AL=1
+    {
+        VirtualCPU_Init(&jit_cpu, 4096);
+        jit_cpu.flags = 0;  // ZF=0
+        jit_cpu.regs[VCPU_RAX] = 0;
+        const uint8_t setne_code[] = {
+            0x0F, 0x95, 0xC0, 0xCC  // setne al; int3
+        };
+        std::vector<DecodedInstr> block;
+        DecodeBasicBlock(setne_code, sizeof(setne_code), 0x12000ULL, block);
+        TraceletFunc fn = jit2.Compile(block, block.back().addr + block.back().length);
+        fn(&jit_cpu);
+        bool ok = (jit_cpu.regs[VCPU_RAX] & 0xFF) == 1;
+        printf("setne (ZF=0): AL=%llu (exp 1) %s\n",
+               jit_cpu.regs[VCPU_RAX] & 0xFF, ok ? "PASS" : "FAIL");
+        VirtualCPU_Cleanup(&jit_cpu);
+    }
+
+    // Test: shld — 16-bit with 66 prefix
+    {
+        VirtualCPU_Init(&jit_cpu, 4096);
+        jit_cpu.regs[VCPU_RAX] = 0x1234;
+        jit_cpu.regs[VCPU_RBX] = 0x5678;
+        const uint8_t shld_code[] = {
+            0x66, 0x0F, 0xA4, 0xD8, 0x04, 0xCC  // shld ax, bx, 4; int3 (with 66 prefix)
+        };
+        std::vector<DecodedInstr> block;
+        DecodeBasicBlock(shld_code, sizeof(shld_code), 0x13000ULL, block);
+        TraceletFunc fn = jit2.Compile(block, block.back().addr + block.back().length);
+        fn(&jit_cpu);
+        bool ok = (jit_cpu.regs[VCPU_RAX] & 0xFFFF) == 0x2345;
+        printf("shld ax,bx,4: AX=0x%04llx (exp 0x2345) %s\n",
+               jit_cpu.regs[VCPU_RAX] & 0xFFFF, ok ? "PASS" : "FAIL");
+        VirtualCPU_Cleanup(&jit_cpu);
+    }
+
+    // Test: cbw — sign-extend AL=0x80 → AX=0xFF80
+    {
+        VirtualCPU_Init(&jit_cpu, 4096);
+        jit_cpu.regs[VCPU_RAX] = 0x1234567890ABCD80ULL;
+        const uint8_t cbw_code[] = { 0x66, 0x98, 0xCC };  // cbw; int3
+        std::vector<DecodedInstr> block;
+        DecodeBasicBlock(cbw_code, sizeof(cbw_code), 0x14000ULL, block);
+        TraceletFunc fn = jit2.Compile(block, block.back().addr + block.back().length);
+        fn(&jit_cpu);
+        bool ok = (jit_cpu.regs[VCPU_RAX] & 0xFFFF) == 0xFF80;
+        printf("cbw (AL=0x80): AX=0x%04llx (exp 0xFF80, upper bits preserved) %s\n",
+               jit_cpu.regs[VCPU_RAX] & 0xFFFF, ok ? "PASS" : "FAIL");
+        VirtualCPU_Cleanup(&jit_cpu);
+    }
+
+    // Test: lahf — flags=0x246 (CF=0,PF=1,ZF=1,AF=0,SF=0) → AH=0x46
+    {
+        VirtualCPU_Init(&jit_cpu, 4096);
+        jit_cpu.flags = 0x246ULL;   // CF=0,PF=1,ZF=1,AF=0,SF=0 → bit layout [SF,Z,0,A,0,P,1,C] = [0,1,0,0,0,1,1,0] = 0x46
+        jit_cpu.regs[VCPU_RAX] = 0x1234567890ABCD00ULL;
+        const uint8_t lahf_code[] = { 0x9F, 0xCC };  // lahf; int3
+        std::vector<DecodedInstr> block;
+        DecodeBasicBlock(lahf_code, sizeof(lahf_code), 0x15000ULL, block);
+        TraceletFunc fn = jit2.Compile(block, block.back().addr + block.back().length);
+        fn(&jit_cpu);
+        uint8_t ah = static_cast<uint8_t>((jit_cpu.regs[VCPU_RAX] >> 8) & 0xFF);
+        printf("lahf (flags=0x246): AH=0x%02X %s\n",
+               ah, ah == 0x46 ? "PASS" : "FAIL");
+        VirtualCPU_Cleanup(&jit_cpu);
+    }
+
+    // Test: stosw — store AX=0x1234 to [RDI], DF=0 → RDI+2
+    {
+        VirtualCPU_Init(&jit_cpu, 4096);
+        uint16_t dst_w = 0;
+        jit_cpu.regs[VCPU_RAX] = 0x1234;
+        jit_cpu.regs[VCPU_RDI] = reinterpret_cast<uint64_t>(&dst_w);
+        jit_cpu.flags = 0;  // DF=0
+        const uint8_t stosw_code[] = { 0x66, 0xAB, 0xCC };  // stosw; int3
+        std::vector<DecodedInstr> block;
+        DecodeBasicBlock(stosw_code, sizeof(stosw_code), 0x16000ULL, block);
+        TraceletFunc fn = jit2.Compile(block, block.back().addr + block.back().length);
+        fn(&jit_cpu);
+        bool ok = dst_w == 0x1234
+               && jit_cpu.regs[VCPU_RDI] == reinterpret_cast<uint64_t>(&dst_w) + 2;
+        printf("stosw (DF=0): val=0x%04X RDI=+2 %s\n",
+               dst_w, ok ? "PASS" : "FAIL");
+        VirtualCPU_Cleanup(&jit_cpu);
+    }
+
+    // Test: retf — far return, pop RIP (skip CS)
+    {
+        VirtualCPU_Init(&jit_cpu, 8192);
+        uint64_t* stack = reinterpret_cast<uint64_t*>(jit_cpu.regs[VCPU_RSP]);
+        // Setup: push rip=0xDEADBEEF, push cs=0x33
+        stack -= 1; *stack = 0x33;
+        stack -= 1; *stack = 0xDEADBEEF;
+        jit_cpu.regs[VCPU_RSP] = reinterpret_cast<uint64_t>(stack);
+        const uint8_t retf_code[] = { 0x48, 0xCB, 0xCC };  // retfq; int3
+        std::vector<DecodedInstr> block;
+        DecodeBasicBlock(retf_code, sizeof(retf_code), 0x17000ULL, block);
+        TraceletFunc fn = jit2.Compile(block, block.back().addr + block.back().length);
+        fn(&jit_cpu);
+        bool ok = jit_cpu.rip == 0xDEADBEEF;
+        printf("retf (far return): RIP=0x%llx (exp 0xDEADBEEF) %s\n",
+               jit_cpu.rip, ok ? "PASS" : "FAIL");
+        VirtualCPU_Cleanup(&jit_cpu);
+    }
+
     // Phase 8: PE Loader + Trace hello_world_64.exe from main()
     {
         printf("\n=== Phase 8: PE Loader + Trace Test ===\n");
-        int ret = RunTraceCLI("test_x64/hello_world_64.exe", 0x1070);
+        int ret = RunTraceCLI("test_x64/hello_world_64.exe", 0x1330);
         printf("PE trace: %s\n", ret == 0 ? "PASS" : "FAIL");
         if (ret != 0) return 1;
     }

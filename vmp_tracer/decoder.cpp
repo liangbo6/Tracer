@@ -1,11 +1,19 @@
+// decoder.cpp — Zydis-based instruction decoding with basic block boundaries.
+//
+// Register mapping: ZydisRegister enum → VirtualCPURegister index.
+// Covers all 64/32/16/8-bit aliases (RAX-R15, EAX-R15D, AX-R15W, AL-R15B,
+// plus high-byte AH/CH/DH/BH and low-byte SPL/BPL/SIL/DIL).
+
 #include "decoder.h"
 #include <Zydis/Zydis.h>
 #include <cstring>
 #include <cstdio>
 
+// Map any x64 register (64/32/16/8-bit) to its VirtualCPURegister index.
+// The index matches the VirtualCPU.regs[] array position.
 static int ZydisRegToVirtualReg(ZydisRegister reg) {
     switch (reg) {
-        // 64-bit
+        // 64-bit registers
         case ZYDIS_REGISTER_RAX: return 0;
         case ZYDIS_REGISTER_RCX: return 1;
         case ZYDIS_REGISTER_RDX: return 2;
@@ -22,7 +30,7 @@ static int ZydisRegToVirtualReg(ZydisRegister reg) {
         case ZYDIS_REGISTER_R13: return 13;
         case ZYDIS_REGISTER_R14: return 14;
         case ZYDIS_REGISTER_R15: return 15;
-        // 32-bit
+        // 32-bit registers
         case ZYDIS_REGISTER_EAX: return 0;
         case ZYDIS_REGISTER_ECX: return 1;
         case ZYDIS_REGISTER_EDX: return 2;
@@ -39,7 +47,7 @@ static int ZydisRegToVirtualReg(ZydisRegister reg) {
         case ZYDIS_REGISTER_R13D: return 13;
         case ZYDIS_REGISTER_R14D: return 14;
         case ZYDIS_REGISTER_R15D: return 15;
-        // 16-bit
+        // 16-bit registers
         case ZYDIS_REGISTER_AX: return 0;
         case ZYDIS_REGISTER_CX: return 1;
         case ZYDIS_REGISTER_DX: return 2;
@@ -56,15 +64,11 @@ static int ZydisRegToVirtualReg(ZydisRegister reg) {
         case ZYDIS_REGISTER_R13W: return 13;
         case ZYDIS_REGISTER_R14W: return 14;
         case ZYDIS_REGISTER_R15W: return 15;
-        // 8-bit
+        // 8-bit registers (low byte)
         case ZYDIS_REGISTER_AL: return 0;
         case ZYDIS_REGISTER_CL: return 1;
         case ZYDIS_REGISTER_DL: return 2;
         case ZYDIS_REGISTER_BL: return 3;
-        case ZYDIS_REGISTER_AH: return 0;
-        case ZYDIS_REGISTER_CH: return 1;
-        case ZYDIS_REGISTER_DH: return 2;
-        case ZYDIS_REGISTER_BH: return 3;
         case ZYDIS_REGISTER_R8B:  return 8;
         case ZYDIS_REGISTER_R9B:  return 9;
         case ZYDIS_REGISTER_R10B: return 10;
@@ -73,7 +77,12 @@ static int ZydisRegToVirtualReg(ZydisRegister reg) {
         case ZYDIS_REGISTER_R13B: return 13;
         case ZYDIS_REGISTER_R14B: return 14;
         case ZYDIS_REGISTER_R15B: return 15;
-        // 8-bit (high-byte)
+        // 8-bit registers (high byte) — map to same index, size info in op_sizes
+        case ZYDIS_REGISTER_AH: return 0;
+        case ZYDIS_REGISTER_CH: return 1;
+        case ZYDIS_REGISTER_DH: return 2;
+        case ZYDIS_REGISTER_BH: return 3;
+        // 8-bit registers (SPL/BPL/SIL/DIL — requires REX prefix)
         case ZYDIS_REGISTER_SPL: return 4;
         case ZYDIS_REGISTER_BPL: return 5;
         case ZYDIS_REGISTER_SIL: return 6;
@@ -108,12 +117,17 @@ bool DecodeBasicBlock(const uint8_t* code, size_t code_size, uint64_t address,
         di.length = static_cast<uint8_t>(instr.length);
         di.category = instr.meta.category;
 
+        // Format full disassembly text (may include "rep " prefix)
         char mnem_buf[128];
         ZydisFormatterFormatInstruction(&formatter, &instr, operands,
             instr.operand_count_visible, mnem_buf, sizeof(mnem_buf),
             di.addr, ZYAN_NULL);
 
         di.text = mnem_buf;
+
+        // Extract mnemonic and operands from formatted text.
+        // For non-prefixed:  "mov rax, rcx" → mnem="mov", ops="rax, rcx"
+        // For REP-prefixed:  "rep movsb"  → initially mnem="rep"
         const char* op_space = std::strchr(mnem_buf, ' ');
         if (op_space) {
             di.mnemonic = std::string(mnem_buf, op_space - mnem_buf);
@@ -122,6 +136,22 @@ bool DecodeBasicBlock(const uint8_t* code, size_t code_size, uint64_t address,
             di.mnemonic = mnem_buf;
         }
 
+        // Strip REP/REPE/REPNE prefix from mnemonic so dispatch matches base op.
+        // e.g. "rep movsb" → mnemonic="movsb", "rep stosb" → mnemonic="stosb"
+        // The rep_prefix field in DecodedInstr tracks the prefix type.
+        if (di.mnemonic == "rep" || di.mnemonic == "repe" || di.mnemonic == "repne") {
+            const char* real_start = di.text.c_str() + di.mnemonic.size() + 1;
+            const char* real_op = std::strchr(real_start, ' ');
+            if (real_op) {
+                di.mnemonic = std::string(real_start, real_op - real_start);
+                di.operands = real_op + 1;
+            } else {
+                di.mnemonic = real_start;
+                di.operands.clear();
+            }
+        }
+
+        // Initialize operand fields
         di.is_branch = false;
         di.is_call = false;
         di.is_ret = false;
@@ -139,7 +169,9 @@ bool DecodeBasicBlock(const uint8_t* code, size_t code_size, uint64_t address,
         di.mem_scale = 1;
         di.mem_disp = 0;
         di.mem_is_rip_relative = false;
+        di.rep_prefix = 0;
 
+        // Decompose operands
         for (ZyanU8 i = 0; i < instr.operand_count_visible && i < 4; ++i) {
             di.op_types[i] = static_cast<uint8_t>(operands[i].type);
             di.op_sizes[i] = static_cast<uint8_t>(operands[i].size / 8);
@@ -157,6 +189,7 @@ bool DecodeBasicBlock(const uint8_t* code, size_t code_size, uint64_t address,
             di.op_count++;
         }
 
+        // Classify control transfer
         if (instr.meta.category == ZYDIS_CATEGORY_CALL) {
             di.is_call = true;
             di.is_branch = true;
@@ -168,6 +201,7 @@ bool DecodeBasicBlock(const uint8_t* code, size_t code_size, uint64_t address,
             di.is_branch = true;
         }
 
+        // Calculate branch target for direct branches (relative immediate)
         if (di.is_branch && !di.is_ret) {
             for (ZyanU8 i = 0; i < instr.operand_count_visible; ++i) {
                 if (operands[i].type == ZYDIS_OPERAND_TYPE_IMMEDIATE &&
@@ -185,9 +219,18 @@ bool DecodeBasicBlock(const uint8_t* code, size_t code_size, uint64_t address,
             di.is_branch = true;
         }
 
+        // Detect REP prefix (check REPNE before REP, they may overlap)
+        if (instr.attributes & ZYDIS_ATTRIB_HAS_REPNE)
+            di.rep_prefix = 3;
+        else if (instr.attributes & ZYDIS_ATTRIB_HAS_REPE)
+            di.rep_prefix = 2;
+        else if (instr.attributes & ZYDIS_ATTRIB_HAS_REP)
+            di.rep_prefix = 1;
+
         block.push_back(di);
         offset += instr.length;
 
+        // Stop at control transfer — this is a basic block boundary
         if (di.is_branch || di.is_call || di.is_ret) {
             break;
         }

@@ -1,3 +1,15 @@
+// pe_loader.h — PE32+ loader: maps sections, resolves imports, applies relocations.
+//
+// Loads a PE64 executable file into memory via VirtualAlloc.
+// Handles:
+//   - Section mapping (PAGE_EXECUTE_READWRITE)
+//   - Import resolution (LoadLibraryA + GetProcAddress)
+//   - Base relocation (IMAGE_REL_BASED_DIR64)
+//   - Code range tracking (for SMC and NativeBridge boundaries)
+//
+// Preferred base address is attempted first; falls back to any available address
+// if the preferred base is occupied (ASLR relocation).
+
 #pragma once
 #include <cstdint>
 #include <vector>
@@ -32,18 +44,18 @@ private:
 
     uint8_t* mapped_base_;
     size_t mapped_size_;
-    uint64_t image_base_;
-    uint64_t actual_base_;
-    uint64_t entry_point_;
+    uint64_t image_base_;       // Preferred base from PE header
+    uint64_t actual_base_;      // Actual base after VirtualAlloc (may differ)
+    uint64_t entry_point_;      // Entry point VA (adjusted for actual_base)
 
-    std::vector<Range> code_ranges_;
-    std::vector<Range> all_ranges_;
+    std::vector<Range> code_ranges_;  // Executable sections (characteristics & 0x20)
+    std::vector<Range> all_ranges_;   // All sections
 
     struct Section {
-        uint32_t vaddr;
-        uint32_t vsize;
-        uint32_t roff;
-        uint32_t rsize;
+        uint32_t vaddr;         // Virtual address (RVA)
+        uint32_t vsize;         // Virtual size
+        uint32_t roff;          // Raw offset in file
+        uint32_t rsize;         // Raw size in file
         uint32_t characteristics;
     };
     std::vector<Section> sections_;
