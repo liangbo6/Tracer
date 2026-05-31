@@ -23,6 +23,7 @@ struct VirtualCPU {
     uint64_t stack_size;
     VirtualMemory* mem;      // Optional VirtualMemory for SMC page-dirty tracking
     uint64_t saved_real_rsp; // Saved real RSP before switch to simulated stack (BlockPatcher)
+    uint64_t trace_temp_rsp; // Temp for per-insn trace stub's sim RSP save
 };
 
 // Register indices in regs[] — MS x64 calling convention order:
