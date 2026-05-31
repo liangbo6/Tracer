@@ -227,6 +227,23 @@ bool DecodeBasicBlock(const uint8_t* code, size_t code_size, uint64_t address,
         else if (instr.attributes & ZYDIS_ATTRIB_HAS_REP)
             di.rep_prefix = 1;
 
+        // Detect LOCK prefix
+        di.has_lock = (instr.attributes & ZYDIS_ATTRIB_HAS_LOCK) != 0;
+
+        // Detect segment override (GS, FS, etc.) used for TEB/TLS access.
+        // Convert to simple flag: 0=none, 1=GS, 2=FS
+        di.segment = 0;
+        for (ZyanU8 i = 0; i < instr.operand_count_visible; ++i) {
+            if (operands[i].type == ZYDIS_OPERAND_TYPE_MEMORY &&
+                operands[i].mem.segment != ZYDIS_REGISTER_NONE) {
+                if (operands[i].mem.segment == ZYDIS_REGISTER_GS)
+                    di.segment = 1;
+                else if (operands[i].mem.segment == ZYDIS_REGISTER_FS)
+                    di.segment = 2;
+                break;
+            }
+        }
+
         block.push_back(di);
         offset += instr.length;
 

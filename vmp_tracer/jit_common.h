@@ -34,11 +34,18 @@ inline x86::Gp PickReg(const x86::Gp& reg, int bytes) {
 }
 
 // Select the correct memory operand size for load/store instructions.
-inline Mem MemPtr(const x86::Gp& base, int bytes) {
-    if (bytes == 1) return byte_ptr(base);
-    if (bytes == 2) return word_ptr(base);
-    if (bytes == 4) return dword_ptr(base);
-    return qword_ptr(base);
+// If seg != 0, applies a segment override (GS/FS for TEB/TLS access).
+// Note: seg is a Zydis register ID (e.g. GS=28), not AsmJit SReg ID (GS=6).
+inline Mem MemPtr(const x86::Gp& base, int bytes, uint8_t seg = 0) {
+    Mem m;
+    if (bytes == 1)      m = byte_ptr(base);
+    else if (bytes == 2) m = word_ptr(base);
+    else if (bytes == 4) m = dword_ptr(base);
+    else                 m = qword_ptr(base);
+    // Segment override: 1=GS (Windows x64 TEB), 2=FS (legacy TIB)
+    if (seg == 1) m.set_segment(x86::gs);
+    else if (seg == 2) m.set_segment(x86::fs);
+    return m;
 }
 
 // Inject a trace call after each instruction (saves/restores RCX).

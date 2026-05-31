@@ -39,9 +39,13 @@ struct DecodedInstr {
     bool     mem_is_rip_relative;  // RIP-relative addressing
 
     // REP prefix: 0=none, 1=REP, 2=REPE/REPZ, 3=REPNE/REPNZ
-    // The mnemonic is stripped of the "rep "/"repe "/"repne " prefix so
-    // the dispatch code sees the base mnemonic (e.g. "movsb" not "rep movsb").
     uint8_t  rep_prefix;
+
+    // Segment override: 0=none, 1=GS (Windows x64 TEB), 2=FS
+    uint8_t  segment;
+
+    // LOCK prefix detected (for cmpxchg and other atomic ops)
+    bool     has_lock;
 };
 
 // Decode a basic block starting at 'address'.

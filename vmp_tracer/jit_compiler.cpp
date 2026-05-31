@@ -1,4 +1,4 @@
-// jit_compiler.cpp — AsmJit-based JIT compiler: x64 machine code → tracelets.
+﻿// jit_compiler.cpp 鈥?AsmJit-based JIT compiler: x64 machine code 鈫?tracelets.
 //
 // Architecture:
 //   All JIT handlers share the VReg/PickReg/MemPtr utilities and the RCX invariant
@@ -32,7 +32,7 @@ static void EmitMovRegReg(Assembler& a, int dst_idx, int src_idx, int size) {
 }
 
 // ============================================================================
-// Binary arithmetic handlers (add, sub, xor, and, or) — reg/reg form.
+// Binary arithmetic handlers (add, sub, xor, and, or) 鈥?reg/reg form.
 // Flags are captured via pushfq/pop after the operation.
 // ============================================================================
 
@@ -120,7 +120,7 @@ static void EmitMovRegMem(Assembler& a, int dst_reg, const DecodedInstr& instr) 
         a.mov(rax, VReg(dst_reg));
     }
     auto rd = PickReg(rax, size);
-    a.mov(rd, MemPtr(rdx, size));
+    a.mov(rd, MemPtr(rdx, size, instr.segment));
     a.mov(VReg(dst_reg), rax);
 }
 
@@ -128,14 +128,14 @@ static void EmitMovMemReg(Assembler& a, int src_reg, const DecodedInstr& instr) 
     EmitComputeAddress(a, instr);
     int size = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
     a.mov(rax, VReg(src_reg));
-    a.mov(MemPtr(rdx, size), rax);
+    a.mov(MemPtr(rdx, size, instr.segment), rax);
 }
 
 // Binary op: reg = reg op [mem]  (read memory, op with register, no write-back)
 static void EmitAddRegMem(Assembler& a, int dst_reg, const DecodedInstr& instr, int size) {
     EmitComputeAddress(a, instr);
     a.mov(rax, VReg(dst_reg));
-    a.add(rax, MemPtr(rdx, size));
+    a.add(rax, MemPtr(rdx, size, instr.segment));
     a.mov(VReg(dst_reg), rax);
     a.pushfq(); a.pop(rax);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
@@ -144,7 +144,7 @@ static void EmitAddRegMem(Assembler& a, int dst_reg, const DecodedInstr& instr, 
 static void EmitSubRegMem(Assembler& a, int dst_reg, const DecodedInstr& instr, int size) {
     EmitComputeAddress(a, instr);
     a.mov(rax, VReg(dst_reg));
-    a.sub(rax, MemPtr(rdx, size));
+    a.sub(rax, MemPtr(rdx, size, instr.segment));
     a.mov(VReg(dst_reg), rax);
     a.pushfq(); a.pop(rax);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
@@ -153,7 +153,7 @@ static void EmitSubRegMem(Assembler& a, int dst_reg, const DecodedInstr& instr, 
 static void EmitXorRegMem(Assembler& a, int dst_reg, const DecodedInstr& instr, int size) {
     EmitComputeAddress(a, instr);
     a.mov(rax, VReg(dst_reg));
-    a.xor_(rax, MemPtr(rdx, size));
+    a.xor_(rax, MemPtr(rdx, size, instr.segment));
     a.mov(VReg(dst_reg), rax);
     a.pushfq(); a.pop(rax);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
@@ -162,7 +162,7 @@ static void EmitXorRegMem(Assembler& a, int dst_reg, const DecodedInstr& instr, 
 static void EmitAndRegMem(Assembler& a, int dst_reg, const DecodedInstr& instr, int size) {
     EmitComputeAddress(a, instr);
     a.mov(rax, VReg(dst_reg));
-    a.and_(rax, MemPtr(rdx, size));
+    a.and_(rax, MemPtr(rdx, size, instr.segment));
     a.mov(VReg(dst_reg), rax);
     a.pushfq(); a.pop(rax);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
@@ -171,7 +171,7 @@ static void EmitAndRegMem(Assembler& a, int dst_reg, const DecodedInstr& instr, 
 static void EmitOrRegMem(Assembler& a, int dst_reg, const DecodedInstr& instr, int size) {
     EmitComputeAddress(a, instr);
     a.mov(rax, VReg(dst_reg));
-    a.or_(rax, MemPtr(rdx, size));
+    a.or_(rax, MemPtr(rdx, size, instr.segment));
     a.mov(VReg(dst_reg), rax);
     a.pushfq(); a.pop(rax);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
@@ -181,75 +181,75 @@ static void EmitOrRegMem(Assembler& a, int dst_reg, const DecodedInstr& instr, i
 // Flags must be saved before address recomputation
 static void EmitAddMemReg(Assembler& a, int src_reg, const DecodedInstr& instr, int size) {
     EmitComputeAddress(a, instr);
-    a.mov(rax, MemPtr(rdx, size));
+    a.mov(rax, MemPtr(rdx, size, instr.segment));
     a.add(rax, VReg(src_reg));
     a.mov(r8, rax);
     a.pushfq(); a.pop(r9);
     EmitComputeAddress(a, instr);
-    a.mov(MemPtr(rdx, size), r8);
+    a.mov(MemPtr(rdx, size, instr.segment), r8);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), r9);
 }
 
 static void EmitSubMemReg(Assembler& a, int src_reg, const DecodedInstr& instr, int size) {
     EmitComputeAddress(a, instr);
-    a.mov(rax, MemPtr(rdx, size));
+    a.mov(rax, MemPtr(rdx, size, instr.segment));
     a.sub(rax, VReg(src_reg));
     a.mov(r8, rax);
     a.pushfq(); a.pop(r9);
     EmitComputeAddress(a, instr);
-    a.mov(MemPtr(rdx, size), r8);
+    a.mov(MemPtr(rdx, size, instr.segment), r8);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), r9);
 }
 
 static void EmitXorMemReg(Assembler& a, int src_reg, const DecodedInstr& instr, int size) {
     EmitComputeAddress(a, instr);
-    a.mov(rax, MemPtr(rdx, size));
+    a.mov(rax, MemPtr(rdx, size, instr.segment));
     a.xor_(rax, VReg(src_reg));
     a.mov(r8, rax);
     a.pushfq(); a.pop(r9);
     EmitComputeAddress(a, instr);
-    a.mov(MemPtr(rdx, size), r8);
+    a.mov(MemPtr(rdx, size, instr.segment), r8);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), r9);
 }
 
 static void EmitAndMemReg(Assembler& a, int src_reg, const DecodedInstr& instr, int size) {
     EmitComputeAddress(a, instr);
-    a.mov(rax, MemPtr(rdx, size));
+    a.mov(rax, MemPtr(rdx, size, instr.segment));
     a.and_(rax, VReg(src_reg));
     a.mov(r8, rax);
     a.pushfq(); a.pop(r9);
     EmitComputeAddress(a, instr);
-    a.mov(MemPtr(rdx, size), r8);
+    a.mov(MemPtr(rdx, size, instr.segment), r8);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), r9);
 }
 
 static void EmitOrMemReg(Assembler& a, int src_reg, const DecodedInstr& instr, int size) {
     EmitComputeAddress(a, instr);
-    a.mov(rax, MemPtr(rdx, size));
+    a.mov(rax, MemPtr(rdx, size, instr.segment));
     a.or_(rax, VReg(src_reg));
     a.mov(r8, rax);
     a.pushfq(); a.pop(r9);
     EmitComputeAddress(a, instr);
-    a.mov(MemPtr(rdx, size), r8);
+    a.mov(MemPtr(rdx, size, instr.segment), r8);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), r9);
 }
 
 // ============================================================================
-// Compare and Test handlers — set flags without modifying destination register.
+// Compare and Test handlers 鈥?set flags without modifying destination register.
 // ============================================================================
 
 // Cmp with memory
 static void EmitCmpRegMem(Assembler& a, int reg_idx, const DecodedInstr& instr, int size) {
     EmitComputeAddress(a, instr);
     a.mov(rax, VReg(reg_idx));
-    a.sub(rax, MemPtr(rdx, size));
+    a.sub(rax, MemPtr(rdx, size, instr.segment));
     a.pushfq(); a.pop(rax);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
 }
 
 static void EmitCmpMemReg(Assembler& a, int reg_idx, const DecodedInstr& instr, int size) {
     EmitComputeAddress(a, instr);
-    a.mov(rax, MemPtr(rdx, size));
+    a.mov(rax, MemPtr(rdx, size, instr.segment));
     a.sub(rax, VReg(reg_idx));
     a.pushfq(); a.pop(rax);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
@@ -259,14 +259,14 @@ static void EmitCmpMemReg(Assembler& a, int reg_idx, const DecodedInstr& instr, 
 static void EmitTestRegMem(Assembler& a, int reg_idx, const DecodedInstr& instr, int size) {
     EmitComputeAddress(a, instr);
     a.mov(rax, VReg(reg_idx));
-    a.and_(rax, MemPtr(rdx, size));
+    a.and_(rax, MemPtr(rdx, size, instr.segment));
     a.pushfq(); a.pop(rax);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
 }
 
 static void EmitTestMemReg(Assembler& a, int reg_idx, const DecodedInstr& instr, int size) {
     EmitComputeAddress(a, instr);
-    a.mov(rax, MemPtr(rdx, size));
+    a.mov(rax, MemPtr(rdx, size, instr.segment));
     a.and_(rax, VReg(reg_idx));
     a.pushfq(); a.pop(rax);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
@@ -336,7 +336,7 @@ static void EmitTestRegImm(Assembler& a, int dst_reg, uint64_t imm, int size) {
 
 // Stack operations
 // ============================================================================
-// Stack operations — manipulate simulated RSP and simulated stack memory.
+// Stack operations 鈥?manipulate simulated RSP and simulated stack memory.
 // The simulated stack is the VirtualAlloc'd buffer at cpu->stack_base.
 // ============================================================================
 
@@ -365,7 +365,7 @@ static void EmitPopReg(Assembler& a, int reg_idx) {
 }
 
 // ============================================================================
-// Control flow handlers — update cpu->rip and return from the tracelet.
+// Control flow handlers 鈥?update cpu->rip and return from the tracelet.
 // EmitCallDirect: push return address to simulated stack, set rip=target.
 // EmitCallIndirect: push return address, read target from reg/mem, set rip.
 // EmitRet: pop return address from simulated stack, set rip.
@@ -392,10 +392,10 @@ static void EmitCallIndirect(Assembler& a, const DecodedInstr& instr, uint64_t n
 
     // Read function pointer target
     if (instr.op_types[0] == 1 && instr.reg_ids[0] >= 0) {
-        // call reg — read target from virtual register
+        // call reg 鈥?read target from virtual register
         a.mov(rax, VReg(instr.reg_ids[0]));
     } else if (instr.op_types[0] == 2) {
-        // call [mem] — compute effective address, then read pointer
+        // call [mem] 鈥?compute effective address, then read pointer
         if (instr.mem_is_rip_relative && instr.mem_base < 0 && instr.mem_index < 0) {
             uint64_t ptr_addr = instr.addr + instr.length +
                                 static_cast<uint64_t>(instr.mem_disp);
@@ -641,7 +641,7 @@ static void EmitMovzxRegMem(Assembler& a, int dst_idx, const DecodedInstr& instr
 }
 
 // ============================================================================
-// Shift/rotate operations — CL form uses push/pop rcx to preserve JIT invariant.
+// Shift/rotate operations 鈥?CL form uses push/pop rcx to preserve JIT invariant.
 // ============================================================================
 
 enum ShiftOp { kShl, kShr, kSar, kRor, kRol, kRcr };
@@ -730,7 +730,7 @@ static void EmitAdcRegImm(Assembler& a, int dst_idx, uint64_t imm) {
 }
 
 // ============================================================================
-// Bit manipulation (bt, bts, btr, btc) — bit size depends on operand width.
+// Bit manipulation (bt, bts, btr, btc) 鈥?bit size depends on operand width.
 // For 16-bit ops, bit index is also 16-bit; for wider ops, bit index is 64-bit.
 // ============================================================================
 
@@ -826,12 +826,12 @@ static void EmitMul(Assembler& a, const DecodedInstr& instr) {
         auto src = PickReg(rdx, sz);
         a.mul(src);
     } else if (instr.op_types[0] == 2) {
-        // mul [mem] — compute address first, then read and multiply
+        // mul [mem] 鈥?compute address first, then read and multiply
         // Must save the address to a register before it gets clobbered
         a.push(r8);
         EmitComputeAddress(a, instr);
         a.mov(r8, rdx);
-        a.mov(rdx, MemPtr(r8, sz));
+        a.mov(rdx, MemPtr(r8, sz, instr.segment));
         auto src = PickReg(rdx, sz);
         a.mul(src);
         a.pop(r8);
@@ -856,7 +856,7 @@ static void EmitDiv(Assembler& a, const DecodedInstr& instr) {
         EmitComputeAddress(a, instr);
         a.mov(r8, rdx);
         auto src = PickReg(r8, sz);
-        a.mov(r8, MemPtr(r8, sz));
+        a.mov(r8, MemPtr(r8, sz, instr.segment));
         a.div(src);
         a.pop(r8);
     }
@@ -878,7 +878,7 @@ static void EmitIdiv(Assembler& a, const DecodedInstr& instr) {
         EmitComputeAddress(a, instr);
         a.mov(r8, rdx);
         auto src = PickReg(r8, sz);
-        a.mov(r8, MemPtr(r8, sz));
+        a.mov(r8, MemPtr(r8, sz, instr.segment));
         a.idiv(src);
         a.pop(r8);
     }
@@ -898,7 +898,7 @@ static void EmitImulSingle(Assembler& a, const DecodedInstr& instr) {
         a.push(r8);
         EmitComputeAddress(a, instr);
         a.mov(r8, rdx);
-        a.mov(rdx, MemPtr(r8, sz));
+        a.mov(rdx, MemPtr(r8, sz, instr.segment));
         auto src = PickReg(rdx, sz);
         a.imul(src);
         a.pop(r8);
@@ -925,7 +925,7 @@ static void EmitImulRegMem(Assembler& a, int dst_idx, const DecodedInstr& instr)
     a.mov(rax, VReg(dst_idx));
     auto rd = PickReg(rax, sz);
     EmitComputeAddress(a, instr);
-    a.imul(rd, MemPtr(rdx, sz));
+    a.imul(rd, MemPtr(rdx, sz, instr.segment));
     a.mov(VReg(dst_idx), rax);
     a.pushfq(); a.pop(rax);
     a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
@@ -943,7 +943,7 @@ static void EmitImulRegImm(Assembler& a, int dst_idx, int src_idx, uint64_t imm,
 static void EmitImulRegMemImm(Assembler& a, int dst_idx, const DecodedInstr& instr) {
     int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
     EmitComputeAddress(a, instr);
-    a.mov(rax, MemPtr(rdx, sz));
+    a.mov(rax, MemPtr(rdx, sz, instr.segment));
     auto rs = PickReg(rax, sz);
     a.imul(rax, rs, static_cast<int32_t>(instr.immediates[2]));
     a.mov(VReg(dst_idx), rax);
@@ -1140,9 +1140,9 @@ static void EmitRepMovsq(Assembler& a) {
 }
 
 // ============================================================================
-// Conditional move (cmovcc) and conditional set (setcc) — all 16 conditions.
+// Conditional move (cmovcc) and conditional set (setcc) 鈥?all 16 conditions.
 // Condition codes share the same logic as Jcc in EmitJcc.
-// cmov evaluates the condition from virtual flags and conditionally moves src→dst.
+// cmov evaluates the condition from virtual flags and conditionally moves src鈫抎st.
 // set evaluates the condition and writes 0 or 1 to the destination register.
 // ============================================================================
 
@@ -1274,7 +1274,7 @@ static void EmitSetcc(Assembler& a, int cc, int dst_idx) {
 }
 
 // ============================================================================
-// Double-precision shift (shld/shrd) — each has imm8 and CL forms.
+// Double-precision shift (shld/shrd) 鈥?each has imm8 and CL forms.
 // Manual implementation using shl+shr+or (or shr+shl+or for shrd) to avoid
 // AsmJit compatibility issues with the native shld/shrd for 16-bit operands.
 // ============================================================================
@@ -1366,7 +1366,7 @@ static void EmitShrdCl(Assembler& a, int dst_idx, int src_idx, int size) {
 }
 
 // ============================================================================
-// Sign-extension: cbw (AL→AX), cwde (AX→EAX), cdqe (EAX→RAX)
+// Sign-extension: cbw (AL鈫扐X), cwde (AX鈫扙AX), cdqe (EAX鈫扲AX)
 // These are split from the cqo/cdq/cwd family because they modify only RAX
 // (no RDX involvement) and the result is in RAX.
 // ============================================================================
@@ -1374,13 +1374,13 @@ static void EmitShrdCl(Assembler& a, int dst_idx, int src_idx, int size) {
 static void EmitCbwCwdeCdqe(Assembler& a, int size) {
     a.mov(rax, VReg(VCPU_RAX));
     if (size == 2) {
-        // cbw: sign-extend AL → AX
+        // cbw: sign-extend AL 鈫?AX
         a.cbw();
     } else if (size == 4) {
-        // cwde: sign-extend AX → EAX
+        // cwde: sign-extend AX 鈫?EAX
         a.cwde();
     } else {
-        // cdqe: sign-extend EAX → RAX
+        // cdqe: sign-extend EAX 鈫?RAX
         a.cdqe();
     }
     a.mov(VReg(VCPU_RAX), rax);
@@ -1392,11 +1392,11 @@ static void EmitLahf(Assembler& a) {
     a.and_(rax, ~0xFF00ULL);    // clear AH
     a.or_(rax, 0x0200);          // bit 9 (AH bit 1) always 1
 
-    a.mov(r9, rdx); a.and_(r9, 0x01); a.shl(r9, 8); a.or_(rax, r9);  // CF → bit 8
-    a.mov(r9, rdx); a.and_(r9, 0x04); a.shl(r9, 8); a.or_(rax, r9);  // PF → bit 10
-    a.mov(r9, rdx); a.and_(r9, 0x10); a.shl(r9, 8); a.or_(rax, r9);  // AF → bit 12
-    a.mov(r9, rdx); a.and_(r9, 0x40); a.shl(r9, 8); a.or_(rax, r9);  // ZF → bit 14
-    a.mov(r9, rdx); a.and_(r9, 0x80); a.shl(r9, 8); a.or_(rax, r9);  // SF → bit 15
+    a.mov(r9, rdx); a.and_(r9, 0x01); a.shl(r9, 8); a.or_(rax, r9);  // CF 鈫?bit 8
+    a.mov(r9, rdx); a.and_(r9, 0x04); a.shl(r9, 8); a.or_(rax, r9);  // PF 鈫?bit 10
+    a.mov(r9, rdx); a.and_(r9, 0x10); a.shl(r9, 8); a.or_(rax, r9);  // AF 鈫?bit 12
+    a.mov(r9, rdx); a.and_(r9, 0x40); a.shl(r9, 8); a.or_(rax, r9);  // ZF 鈫?bit 14
+    a.mov(r9, rdx); a.and_(r9, 0x80); a.shl(r9, 8); a.or_(rax, r9);  // SF 鈫?bit 15
 
     a.mov(VReg(VCPU_RAX), rax);
 }
@@ -1426,6 +1426,56 @@ static void EmitXgetbv(Assembler& a) {
     a.pop(rcx);
     a.mov(dword_ptr(rcx, VCPU_RAX * 8), eax);
     a.mov(dword_ptr(rcx, VCPU_RDX * 8), edx);
+}
+
+
+// cmpxchg reg, reg: compare RAX with dst; if equal -> dst=src ZF=1
+// if not equal -> RAX=dst ZF=0
+static void EmitCmpxchgRegReg(Assembler& a, int dst_idx, int src_idx, int size) {
+    a.mov(rax, VReg(VCPU_RAX));
+    a.mov(rdx, VReg(dst_idx));
+    auto rd = PickReg(rdx, size);
+    a.cmp(rax, rd);
+    Label not_equal = a.new_label();
+    Label done = a.new_label();
+    a.jne(not_equal);
+    a.mov(r9, VReg(src_idx));
+    auto rs = PickReg(r9, size);
+    a.mov(rd, rs);
+    a.mov(VReg(dst_idx), rdx);
+    a.pushfq(); a.pop(rax);
+    a.jmp(done);
+    a.bind(not_equal);
+    a.mov(VReg(VCPU_RAX), rdx);
+    a.pushfq(); a.pop(rax);
+    a.bind(done);
+    a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
+}
+
+// cmpxchg [mem], reg: compare RAX with [mem]; if equal -> [mem]=reg ZF=1
+// if not equal -> RAX=[mem] ZF=0
+static void EmitCmpxchgMemReg(Assembler& a, const DecodedInstr& instr) {
+    int src_idx = instr.reg_ids[1];
+    int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
+    a.mov(rax, VReg(VCPU_RAX));
+    EmitComputeAddress(a, instr);
+    auto rd = PickReg(rax, sz);
+    a.cmp(rd, MemPtr(rdx, sz, instr.segment));
+    Label not_equal = a.new_label();
+    Label done = a.new_label();
+    a.jne(not_equal);
+    a.push(r8);
+    a.mov(r8, VReg(src_idx));
+    a.mov(MemPtr(rdx, sz, instr.segment), r8);
+    a.pop(r8);
+    a.pushfq(); a.pop(rax);
+    a.jmp(done);
+    a.bind(not_equal);
+    a.mov(rax, MemPtr(rdx, sz, instr.segment));
+    a.mov(VReg(VCPU_RAX), rax);
+    a.pushfq(); a.pop(rax);
+    a.bind(done);
+    a.mov(ptr(rcx, static_cast<int>(kFlagsOffset)), rax);
 }
 
 static void EmitStosb(Assembler& a, int rep_prefix) {
@@ -1695,10 +1745,10 @@ static void EmitJcc(Assembler& a, const DecodedInstr& instr, uint64_t next_rip) 
             a.shr(rax, 4);
             a.xor_(rax, rdx);
             a.test(rax, 0x080);
-            a.jnz(jg_not_taken);       // SF≠OF → not taken
+            a.jnz(jg_not_taken);       // SF鈮燨F 鈫?not taken
             a.test(rdx, 0x040);
-            a.jnz(jg_not_taken);       // ZF=1 → not taken
-            a.jmp(taken_label);        // SF=OF AND ZF=0 → taken
+            a.jnz(jg_not_taken);       // ZF=1 鈫?not taken
+            a.jmp(taken_label);        // SF=OF AND ZF=0 鈫?taken
             a.bind(jg_not_taken);
             break;
         }
@@ -1724,7 +1774,7 @@ JITCompiler::~JITCompiler() {
 
 // Compile a basic block into a native tracelet function.
 // tracing=true: each instruction is followed by an EmitTraceCall.
-// tracing=false: no trace calls — zero-overhead execution.
+// tracing=false: no trace calls 鈥?zero-overhead execution.
 // Returns the compiled function pointer, or nullptr on failure.
 TraceletFunc JITCompiler::Compile(const std::vector<DecodedInstr>& block, uint64_t next_rip,
                                    const char* const* text_ptrs, bool tracing) {
@@ -2012,6 +2062,14 @@ TraceletFunc JITCompiler::Compile(const std::vector<DecodedInstr>& block, uint64
                     EmitBitOpRegReg(a, kBtc, instr.reg_ids[0], instr.reg_ids[1], sz);
                 else if (instr.op_types[1] == 4)
                     EmitBitOpRegImm(a, kBtc, instr.reg_ids[0], instr.immediates[1], sz);
+            }
+        } else if (instr.mnemonic == "cmpxchg") {
+            if (instr.has_lock) a.lock();
+            if (instr.op_count >= 2 && instr.op_types[0] == 1 && instr.op_types[1] == 1) {
+                int sz = instr.op_sizes[0] ? instr.op_sizes[0] : 8;
+                EmitCmpxchgRegReg(a, instr.reg_ids[0], instr.reg_ids[1], sz);
+            } else if (instr.op_count >= 2 && instr.op_types[0] == 2 && instr.op_types[1] == 1) {
+                EmitCmpxchgMemReg(a, instr);
             }
         } else if (instr.mnemonic == "xadd") {
             if (instr.op_count >= 2 && instr.op_types[0] == 1 && instr.op_types[1] == 1) {
