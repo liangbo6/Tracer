@@ -56,6 +56,9 @@ bool PELoader::LoadFromBuffer(const uint8_t* data, size_t size) {
             printf("PELoader: relocation skipped (no .reloc section)\n");
         }
     }
+    // Set per-section page protection — must be LAST because imports
+    // and relocations write to the mapped image.
+    if (!ApplySectionProtection()) return false;
     return true;
 }
 
@@ -127,12 +130,13 @@ bool PELoader::ParseHeaders(const uint8_t* data, size_t size) {
 }
 
 bool PELoader::MapSections(const uint8_t* data, size_t size) {
-    // Try to allocate at preferred image base
+    // Try to allocate at preferred image base (PAGE_READWRITE — apply real
+    // protection later via VirtualProtect per section characteristics).
     mapped_base_ = (uint8_t*)VirtualAlloc(
         (LPVOID)(intptr_t)image_base_,
         mapped_size_,
         MEM_RESERVE | MEM_COMMIT,
-        PAGE_EXECUTE_READWRITE
+        PAGE_READWRITE
     );
 
     if (!mapped_base_) {
@@ -141,7 +145,7 @@ bool PELoader::MapSections(const uint8_t* data, size_t size) {
             nullptr,
             mapped_size_,
             MEM_RESERVE | MEM_COMMIT,
-            PAGE_EXECUTE_READWRITE
+            PAGE_READWRITE
         );
         if (!mapped_base_) return false;
     }
@@ -387,6 +391,47 @@ bool PELoader::ApplyRelocations(const uint8_t* data, size_t size) {
 
     printf("PELoader: applied relocations (delta=0x%llx)\n",
            (unsigned long long)delta);
+    return true;
+}
+
+// Convert PE section characteristics flags to Windows page protection.
+// IMAGE_SCN_MEM_EXECUTE  = 0x20000000
+// IMAGE_SCN_MEM_READ     = 0x40000000
+// IMAGE_SCN_MEM_WRITE    = 0x80000000
+static DWORD SectionProtection(uint32_t characteristics) {
+    bool x = (characteristics & 0x20000000) != 0;
+    bool r = (characteristics & 0x40000000) != 0;
+    bool w = (characteristics & 0x80000000) != 0;
+
+    if (x && r && w) return PAGE_EXECUTE_READWRITE;
+    if (x && r)      return PAGE_EXECUTE_READ;
+    if (x && w)      return PAGE_EXECUTE_READWRITE;  // executable + writable (SMC)
+    if (x)           return PAGE_EXECUTE_READ;       // execute implies read
+    if (r && w)      return PAGE_READWRITE;
+    if (r)           return PAGE_READONLY;
+    if (w)           return PAGE_READWRITE;
+    return PAGE_READONLY;
+}
+
+bool PELoader::ApplySectionProtection() {
+    for (const auto& sec : sections_) {
+        if (sec.vsize == 0) continue;
+
+        DWORD new_prot = SectionProtection(sec.characteristics);
+
+        // VirtualProtect operates on page boundaries — round down/up.
+        uint64_t addr = actual_base_ + sec.vaddr;
+        uint64_t page_start = addr & ~0xFFFULL;
+        uint64_t page_end   = (addr + sec.vsize + 0xFFFULL) & ~0xFFFULL;
+        SIZE_T region_size  = page_end - page_start;
+
+        DWORD old_prot;
+        if (!VirtualProtect((LPVOID)(intptr_t)page_start, region_size, new_prot, &old_prot)) {
+            printf("PELoader: VirtualProtect failed for section at 0x%llx (err=%u)\n",
+                   (unsigned long long)actual_base_ + sec.vaddr, GetLastError());
+            return false;
+        }
+    }
     return true;
 }
 

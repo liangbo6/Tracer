@@ -1,14 +1,16 @@
 // pe_loader.h — PE32+ loader: maps sections, resolves imports, applies relocations.
 //
-// Loads a PE64 executable file into memory via VirtualAlloc.
-// Handles:
-//   - Section mapping (PAGE_EXECUTE_READWRITE)
-//   - Import resolution (LoadLibraryA + GetProcAddress)
-//   - Base relocation (IMAGE_REL_BASED_DIR64)
-//   - Code range tracking (for SMC and NativeBridge boundaries)
+// Load pipeline:
+//   ParseHeaders  → PE signature, section table, image size
+//   MapSections   → VirtualAlloc(PAGE_READWRITE) + memcpy section data
+//   ResolveImports → LoadLibraryA + GetProcAddress (modifies IAT in writable memory)
+//   ApplyRelocations → IMAGE_REL_BASED_DIR64 fixups
+//   ApplySectionProtection → VirtualProtect per section characteristics
 //
-// Preferred base address is attempted first; falls back to any available address
-// if the preferred base is occupied (ASLR relocation).
+// Sections are initially allocated as PAGE_READWRITE to allow importing and
+// relocating. After all writes are complete, each section's memory protection
+// is set according to its PE characteristics flags, matching the real loader's
+// behavior as closely as possible.
 
 #pragma once
 #include <cstdint>
@@ -41,6 +43,7 @@ private:
     bool MapSections(const uint8_t* data, size_t size);
     bool ResolveImports(const uint8_t* data, size_t size);
     bool ApplyRelocations(const uint8_t* data, size_t size);
+    bool ApplySectionProtection();
 
     uint8_t* mapped_base_;
     size_t mapped_size_;
