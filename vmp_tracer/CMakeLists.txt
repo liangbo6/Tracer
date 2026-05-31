@@ -12,6 +12,7 @@ add_library(vmtracer STATIC
     smc_handler.cpp
     pe_loader.cpp
     native_bridge.cpp
+    block_patcher.cpp
 )
 
 target_include_directories(vmtracer PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

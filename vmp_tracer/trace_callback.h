@@ -17,6 +17,10 @@
 // rcx=cpu, rdx=instr_rip, r8=instr_text
 extern "C" void TraceAfterInstr(VirtualCPU* cpu, uint64_t rip, const char* instr_text);
 
+// Called by JIT code after each basic block executes (BlockPatcher mode).
+// rcx=cpu, rdx=block_rip, r8=instr_text
+extern "C" void TraceAfterBlock(VirtualCPU* cpu, uint64_t rip, const char* instr_text);
+
 // Set custom output callback (replaces default fprintf to stdout).
 // Pass nullptr to use default. Called from TryFlush/FinalFlush for each trace line.
 using TraceOutputFn = void (*)(const char* line);

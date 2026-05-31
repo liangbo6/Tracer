@@ -13,25 +13,24 @@
 #include <unordered_map>
 #include <vector>
 #include <string>
+#include <windows.h>
 
 struct VirtualCPU;
 class VirtualMemory;
-using TraceletFunc = void (*)(VirtualCPU*);
-
 class JITCompiler;
 class NativeBridge;
 
 #include "decoder.h"
 
 struct CachedBlock {
-    TraceletFunc func;
+    void* exec_mem;                             // PatchedBlock executable memory
     std::vector<uint8_t> code_bytes;            // original bytes for SMC memcmp
     std::vector<DecodedInstr> decoded_block;
     std::vector<const char*> text_ptrs;         // heap copies, freed in ~CachedBlock
-    CachedBlock() : func(nullptr) {}
-    CachedBlock(TraceletFunc f, std::vector<uint8_t> bytes, std::vector<DecodedInstr> block,
+    CachedBlock() : exec_mem(nullptr) {}
+    CachedBlock(void* mem, std::vector<uint8_t> bytes, std::vector<DecodedInstr> block,
                 std::vector<const char*> texts)
-        : func(f), code_bytes(std::move(bytes)), decoded_block(std::move(block)),
+        : exec_mem(mem), code_bytes(std::move(bytes)), decoded_block(std::move(block)),
           text_ptrs(std::move(texts)) {}
     CachedBlock(const CachedBlock&) = delete;
     CachedBlock& operator=(const CachedBlock&) = delete;
@@ -39,6 +38,7 @@ struct CachedBlock {
     CachedBlock& operator=(CachedBlock&&) = default;
     ~CachedBlock() {
         for (auto p : text_ptrs) free(const_cast<char*>(p));
+        // NOTE: exec_mem is NOT freed here — managed by JitRuntime or VirtualAlloc elsewhere
     }
 };
 

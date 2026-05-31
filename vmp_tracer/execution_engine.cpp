@@ -1,19 +1,12 @@
 // execution_engine.cpp — Block cache, SMC detection, and execution loop.
 //
-// Two execution paths (kept separate for performance — no virtual dispatch in hot loop):
+// Two execution paths:
 //   Execute()   — byte-array code (test suite), memcmp SMC at code+offset
-//   ExecutePE() — PE-mapped memory, memcmp SMC at reinterpret_cast<const uint8_t*>(rip)
+//   ExecutePE() — PE-mapped memory, memcmp SMC, NativeBridge for external calls
 //
-// Both follow the same pattern per basic block:
-//   1. Check rip range → delegate to NativeBridge if outside
-//   2. Look up block cache
-//   3. Cache miss → DecodeBasicBlock → JITCompiler::Compile → cache insert
-//   4. Cache hit  → SMC: memcmp(cached, current) → erase & retry if mismatch
-//   5. func(cpu)  → execute the JIT-compiled tracelet
-//   6. TryFlush() → flush trace from host context (never inside JIT)
-//
-// The shared helpers for decode→compile→cache are small enough to inline
-// directly rather than factoring out, keeping the hot path branch-free.
+// Each patched block is called as ((void(*)())exec_mem)() with no arguments.
+// The LoadStub inside the block loads VirtualCPU state and switches to simulated RSP.
+// The ExitTrampoline saves regs back and returns to the dispatch loop.
 
 #include "execution_engine.h"
 #include "jit_compiler.h"
@@ -45,8 +38,6 @@ void ExecutionEngine::SetCodeRange(uint64_t base, uint64_t end) {
 size_t ExecutionEngine::GetCompiledCount() const { return jit_->GetCompiledCount(); }
 void ExecutionEngine::SetTracing(bool enabled) { tracing_ = enabled; }
 
-// ---- Execute: byte-array code (test suite) ----
-
 bool ExecutionEngine::Execute(VirtualCPU* cpu, const uint8_t* code, size_t code_size, uint64_t base_addr) {
     uint64_t end = base_addr + code_size;
     code_base_ = base_addr;
@@ -75,29 +66,28 @@ bool ExecutionEngine::Execute(VirtualCPU* cpu, const uint8_t* code, size_t code_
             for (const auto& di : decoded) texts.push_back(_strdup(di.text.c_str()));
 
             uint64_t next = decoded.back().addr + decoded.back().length;
-            auto* fn = jit_->Compile(decoded, next, texts.data(), tracing_);
-            if (!fn) return false;
+            size_t blen = next - cpu->rip;
 
-            size_t blen = decoded.back().addr + decoded.back().length - cpu->rip;
+            void* exec_mem = jit_->Compile(decoded, next, cpu, texts.data(), blen, tracing_, code + off);
+            if (!exec_mem) return false;
+
+            ((void(*)())exec_mem)();
             cache_.emplace(cpu->rip,
-                CachedBlock(fn, std::vector<uint8_t>(code + off, code + off + blen),
+                CachedBlock(exec_mem, std::vector<uint8_t>(code + off, code + off + blen),
                             decoded, std::move(texts)));
-            fn(cpu);
         } else {
             const auto& cb = it->second;
             if (off + cb.code_bytes.size() > code_size) { cache_.erase(it); continue; }
             if (std::memcmp(code + off, cb.code_bytes.data(), cb.code_bytes.size()) != 0) {
                 cache_.erase(it); continue;
             }
-            cb.func(cpu);
+            ((void(*)())cb.exec_mem)();
         }
         CheckTraceStart();
         if (g_trace_buffer) g_trace_buffer->TryFlush();
     }
     return true;
 }
-
-// ---- ExecutePE: PE-mapped memory (VMP tracing) ----
 
 bool ExecutionEngine::ExecutePE(VirtualCPU* cpu) {
     if (code_base_ == 0 && code_end_ == 0) return false;
@@ -125,24 +115,22 @@ bool ExecutionEngine::ExecutePE(VirtualCPU* cpu) {
             for (const auto& di : decoded) texts.push_back(_strdup(di.text.c_str()));
 
             uint64_t next = decoded.back().addr + decoded.back().length;
-            auto* fn = jit_->Compile(decoded, next, texts.data(), tracing_);
-            if (!fn) {
-                if (cpu->rip == 0x1400011b4) printf("[DBG] Compile FAIL at 0x11b4, %zu instrs\n", decoded.size());
-                return false;
-            }
+            size_t blen = next - cpu->rip;
 
-            size_t blen = decoded.back().addr + decoded.back().length - cpu->rip;
+            void* exec_mem = jit_->Compile(decoded, next, cpu, texts.data(), blen, tracing_, ptr);
+            if (!exec_mem) return false;
+
+            ((void(*)())exec_mem)();  // execute BEFORE caching
             cache_.emplace(cpu->rip,
-                CachedBlock(fn, std::vector<uint8_t>(ptr, ptr + blen),
+                CachedBlock(exec_mem, std::vector<uint8_t>(ptr, ptr + blen),
                             decoded, std::move(texts)));
-            fn(cpu);
         } else {
             const auto& cb = it->second;
             if (cpu->rip + cb.code_bytes.size() > code_end_) { cache_.erase(it); continue; }
             if (std::memcmp(ptr, cb.code_bytes.data(), cb.code_bytes.size()) != 0) {
                 cache_.erase(it); continue;
             }
-            cb.func(cpu);
+            ((void(*)())cb.exec_mem)();
         }
         CheckTraceStart();
         if (g_trace_buffer) g_trace_buffer->TryFlush();

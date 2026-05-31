@@ -22,6 +22,7 @@ struct VirtualCPU {
     uint8_t* stack_base;     // Virtual stack base (VirtualAlloc'd, 1MB default / 16MB for VMP)
     uint64_t stack_size;
     VirtualMemory* mem;      // Optional VirtualMemory for SMC page-dirty tracking
+    uint64_t saved_real_rsp; // Saved real RSP before switch to simulated stack (BlockPatcher)
 };
 
 // Register indices in regs[] — MS x64 calling convention order:
