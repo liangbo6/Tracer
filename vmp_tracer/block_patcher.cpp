@@ -160,6 +160,10 @@ static void EmitExitTrampoline(Assembler& a, uint64_t vcpu,
         a.mov(qword_ptr(rax), rcx);
         a.mov(rax, qword_ptr(iat_addr));
         a.mov(qword_ptr(r15, (int)kRipOffset), rax);
+    } else if (rip_rel && last.mnemonic == "jmp") {
+        uint64_t iat_addr = last.addr + last.length + static_cast<uint64_t>(last.mem_disp);
+        a.mov(rax, qword_ptr(iat_addr));
+        a.mov(qword_ptr(r15, (int)kRipOffset), rax);
     } else if (rip_rel) {
         uint64_t target = last.addr + last.length + static_cast<uint64_t>(last.mem_disp);
         if (last.mnemonic == "lea") {
