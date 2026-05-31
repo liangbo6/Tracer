@@ -1,67 +1,63 @@
 #include "trace_buffer.h"
+#include "trace_formatter.h"
 #include "virtual_cpu.h"
 #include <cstdio>
 #include <cstring>
 #include <new>
 
-static const char* kRegNames[] = {
-    "eflags", "rax", "rcx", "rdx", "r8", "r9",
-    "rsp", "rbp", "rbx", "rsi", "rdi",
-    "r10", "r11", "r12", "r13", "r14", "r15"
-};
+// Maps trace display position (0-15) to VirtualCPURegister index in cpu->regs[].
+// Display order: RAX,RCX,RDX,R8,R9,RSP,RBP,RBX,RSI,RDI,R10,R11,R12,R13,R14,R15
 static const int kRegIndices[] = {
     0, 1, 2, 8, 9, 4, 5, 3, 6, 7, 10, 11, 12, 13, 14, 15
 };
 
-struct TraceRingBuffer::Slot {
-    uint64_t rip;
-    uint64_t flags;
-    uint64_t regs[16];
-    const char* instr_text;
-};
-
-TraceRingBuffer::TraceRingBuffer(size_t batch_size) {
-    batch_size_ = batch_size;
+TraceRingBuffer::TraceRingBuffer(size_t batch_size)
+    : batch_size_(batch_size), write_pos_(0), output_fn_(nullptr) {
     slots_ = new Slot[batch_size_];
-    write_pos_ = 0;
 }
 
 TraceRingBuffer::~TraceRingBuffer() {
     delete[] slots_;
 }
 
+// Push is called from JIT code (via TraceAfterInstr).
+// IMPORTANT: Use stack-local buffer + memcpy instead of direct Slot member access.
+// Direct access like "Slot& s = slots_[pos]; s.rip = ..." crashes when called from
+// JIT-executed code (possibly due to heap segment access from executable memory).
+// Stack-local access is always safe, and memcpy to heap works reliably.
 void TraceRingBuffer::Push(uint64_t rip, const char* instr_text, const VirtualCPU* cpu) {
-    size_t pos = write_pos_;
-    Slot& s = slots_[pos];
-    s.rip = rip;
-    s.flags = cpu->flags;
-    s.instr_text = instr_text;
+    Slot ls;
+    ls.rip = rip;
+    ls.flags = cpu->flags;
+    ls.instr_text = instr_text;
     for (int i = 0; i < 16; i++)
-        s.regs[i] = cpu->regs[kRegIndices[i]];
+        ls.regs[i] = cpu->regs[kRegIndices[i]];
 
-    pos++;
-    if (pos >= batch_size_) {
-        FlushRange(pos);
-        pos = 0;
+    size_t pos = write_pos_;
+    if (pos < batch_size_) {
+        std::memcpy(&slots_[pos], &ls, sizeof(Slot));
+        pos++;
+        write_pos_ = pos;
     }
-    write_pos_ = pos;
+}
+
+// TryFlush is called from HOST code (execution loop), NOT from JIT context.
+// This is safe because printf/file I/O from JIT-executed code can crash
+// (stack alignment, internal CRT state, etc.).
+void TraceRingBuffer::TryFlush() {
+    size_t count = write_pos_;
+    if (count > 0) {
+        FlushRange(count);
+        write_pos_ = 0;
+    }
+}
+
+void TraceRingBuffer::SetOutput(void (*fn)(const char* line)) {
+    output_fn_ = fn;
 }
 
 void TraceRingBuffer::FlushRange(size_t count) {
-    char buf[2048];
-    for (size_t i = 0; i < count; i++) {
-        const Slot& s = slots_[i];
-        int pos = std::snprintf(buf, sizeof(buf), "%016llX    %s  ;eflags=%016llX",
-            (unsigned long long)s.rip,
-            s.instr_text ? s.instr_text : "",
-            (unsigned long long)s.flags);
-        for (int r = 0; r < 16; r++) {
-            pos += std::snprintf(buf + pos, sizeof(buf) - pos,
-                ",%s=%016llX", kRegNames[r + 1],
-                (unsigned long long)s.regs[r]);
-        }
-        std::printf("%s\n", buf);
-    }
+    FlushTraceSlots(reinterpret_cast<const TraceSlot*>(slots_), count, output_fn_);
 }
 
 void TraceRingBuffer::FinalFlush() {
@@ -76,7 +72,6 @@ size_t TraceRingBuffer::Count() const {
     return write_pos_;
 }
 
-// Global
 TraceRingBuffer* g_trace_buffer = nullptr;
 
 void InitTraceBuffer(size_t batch_size) {

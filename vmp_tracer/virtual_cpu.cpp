@@ -1,5 +1,6 @@
 #include "virtual_cpu.h"
 #include <cstring>
+#include <cstdio>
 #include <windows.h>
 
 void VirtualCPU_Init(VirtualCPU* cpu, uint64_t stack_size) {
@@ -7,6 +8,13 @@ void VirtualCPU_Init(VirtualCPU* cpu, uint64_t stack_size) {
     cpu->stack_size = stack_size;
     cpu->stack_base = (uint8_t*)VirtualAlloc(nullptr, stack_size,
                        MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!cpu->stack_base) {
+        printf("VirtualCPU_Init: VirtualAlloc failed for %llu bytes\n",
+               (unsigned long long)stack_size);
+        return;
+    }
+    // Set up RSP at top of stack, write sentinel 0 as return address.
+    // Execution stops naturally when a RET pops this 0 into cpu->rip.
     cpu->regs[VCPU_RSP] = reinterpret_cast<uint64_t>(cpu->stack_base) + stack_size;
     cpu->regs[VCPU_RSP] -= 8;
     *reinterpret_cast<uint64_t*>(cpu->regs[VCPU_RSP]) = 0;
