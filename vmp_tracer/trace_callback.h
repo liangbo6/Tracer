@@ -24,3 +24,12 @@ void SetTraceOutput(TraceOutputFn fn);
 
 // Enable/disable tracing at runtime. When disabled, TraceAfterInstr returns immediately.
 void SetTracingEnabled(bool enabled);
+
+// Skip the first N instructions — no trace output until instruction count > N.
+// Used to skip VMP dispatcher setup and only trace the target program's execution.
+void SetTraceStartAfter(uint64_t n);
+
+// Called from HOST code (execution loop) to check if trace just became active.
+// Prints the status message and returns true when the skip threshold is reached.
+// Must NOT be called from JIT context (uses printf).
+bool CheckTraceStart();

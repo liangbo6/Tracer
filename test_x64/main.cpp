@@ -18,7 +18,7 @@
 #include "trace_buffer.h"
 #include "trace_callback.h"
 
-static int RunTraceCLI(const char* pe_path, uint64_t entry_rva) {
+static int RunTraceCLI(const char* pe_path, uint64_t entry_rva, uint64_t trace_after) {
     PELoader pe;
     if (!pe.Load(pe_path)) {
         printf("PELoader: failed to load '%s'\n", pe_path);
@@ -28,6 +28,8 @@ static int RunTraceCLI(const char* pe_path, uint64_t entry_rva) {
     printf("EntryPoint: 0x%llx\n", (unsigned long long)pe.GetEntryPoint());
     printf("Trace from: 0x%llx (RVA 0x%llx)\n",
            (unsigned long long)start_va, (unsigned long long)entry_rva);
+    if (trace_after > 0)
+        printf("Trace start after: %llu instructions\n", (unsigned long long)trace_after);
 
     ExecutionEngine engine;
     engine.SetTracing(true);
@@ -39,8 +41,9 @@ static int RunTraceCLI(const char* pe_path, uint64_t entry_rva) {
     cpu.regs[VCPU_RSP] = (uint64_t)cpu.stack_base + cpu.stack_size - 8;
     *(uint64_t*)cpu.regs[VCPU_RSP] = 0;
 
-    InitTraceBuffer(1000);  // smaller batch for testing
+    InitTraceBuffer(100000);  // host-side flush after each basic block
     SetTracingEnabled(engine.IsTracing());
+    SetTraceStartAfter(trace_after);
     bool ok = engine.ExecutePE(&cpu);
     if (g_trace_buffer) {
         g_trace_buffer->FinalFlush();
@@ -65,15 +68,23 @@ int main(int argc, char* argv[]) {
 #endif
     setvbuf(stdout, NULL, _IONBF, 0);
 
-    // CLI mode: test_x64.exe <pe_path> [entry_rva_hex]
+    // CLI mode: test_x64.exe <pe_path> [entry_rva_hex] [--trace-after N]
     // If no args, run the full test suite
     if (argc > 1) {
         const char* path = argv[1];
         uint64_t entry_rva = 0;
+        uint64_t trace_after = 0;
         if (argc > 2) {
-            entry_rva = strtoull(argv[2], nullptr, 0);
+            // Parse optional entry_rva and --trace-after in any order
+            for (int i = 2; i < argc; i++) {
+                if (strcmp(argv[i], "--trace-after") == 0 && i + 1 < argc) {
+                    trace_after = strtoull(argv[++i], nullptr, 0);
+                } else {
+                    entry_rva = strtoull(argv[i], nullptr, 0);
+                }
+            }
         }
-        return RunTraceCLI(path, entry_rva);
+        return RunTraceCLI(path, entry_rva, trace_after);
     }
 
     VirtualCPU cpu;
@@ -1661,7 +1672,7 @@ int main(int argc, char* argv[]) {
     // Phase 8: PE Loader + Trace hello_world_64.exe from main()
     {
         printf("\n=== Phase 8: PE Loader + Trace Test ===\n");
-        int ret = RunTraceCLI("test_x64/hello_world_64.exe", 0x1330);
+        int ret = RunTraceCLI("test_x64/hello_world_64.exe", 0x1070, 0);
         printf("PE trace: %s\n", ret == 0 ? "PASS" : "FAIL");
         if (ret != 0) return 1;
     }

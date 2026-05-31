@@ -91,6 +91,7 @@ bool ExecutionEngine::Execute(VirtualCPU* cpu, const uint8_t* code, size_t code_
             }
             cb.func(cpu);
         }
+        CheckTraceStart();
         if (g_trace_buffer) g_trace_buffer->TryFlush();
     }
     return true;
@@ -140,6 +141,7 @@ bool ExecutionEngine::ExecutePE(VirtualCPU* cpu) {
             }
             cb.func(cpu);
         }
+        CheckTraceStart();
         if (g_trace_buffer) g_trace_buffer->TryFlush();
     }
     return true;
