@@ -172,7 +172,8 @@ static void EmitMirrorStub(Assembler& a, uint64_t vcpu, Label& L_target,
 }
 
 static void EmitExitTrampoline(Assembler& a, uint64_t vcpu,
-                                const DecodedInstr& last, uint64_t next_rip) {
+                                const DecodedInstr& last, uint64_t next_rip,
+                                const char* term_text, uint64_t term_rip) {
     a.push(r15); a.mov(r15, vcpu);
     a.mov(qword_ptr(r15, 0*8), rax); a.mov(qword_ptr(r15, 1*8), rcx);
     a.mov(qword_ptr(r15, 2*8), rdx); a.mov(qword_ptr(r15, 3*8), rbx);
@@ -185,6 +186,15 @@ static void EmitExitTrampoline(Assembler& a, uint64_t vcpu,
     a.pop(rax); a.mov(qword_ptr(r15, 15*8), rax);
     a.pushfq(); a.pop(rax); a.mov(qword_ptr(r15, (int)kFlagsOffset), rax);
     a.mov(rsp, qword_ptr(r15, (int)kSavedRspOff));
+    if (term_text && term_rip) {
+        a.mov(rax, term_rip);
+        a.mov(qword_ptr(r15, (int)kRipOffset), rax);
+        a.mov(rcx, vcpu); a.mov(rdx, term_rip);
+        a.mov(r8, reinterpret_cast<uint64_t>(term_text));
+        a.sub(rsp, 0x28);
+        a.call(reinterpret_cast<uint64_t>(&TraceAfterBlock));
+        a.add(rsp, 0x28);
+    }
     bool rip_rel = (last.op_count > 0 && last.op_types[0] == 2 && last.mem_is_rip_relative)
                 || (last.op_count > 1 && last.op_types[1] == 2 && last.mem_is_rip_relative);
     if (rip_rel && last.is_call) {
@@ -278,7 +288,7 @@ PatchedBlock CreatePatchedBlock(
                 const char* t = nullptr;
                 if (text_ptrs) t = text_ptrs[i - 1];
                 if (!t) t = block[i - 1].text.c_str();
-                EmitPerInsnTrace(a, vcpu, block[i - 1].addr, t);
+                EmitPerInsnTrace(a, vcpu, block[i].addr, t);
             }
             // Embed this instruction
             size_t off = block[i].addr - base_addr;
@@ -313,7 +323,13 @@ PatchedBlock CreatePatchedBlock(
         else
             a.nop();
     }
-    a.bind(L_exit); EmitExitTrampoline(a, vcpu, last, next_rip);
+    a.bind(L_exit);
+    const char* term_text = nullptr;
+    if (code_bytes_len > 0) {  // only trace terminator for multi-insn blocks
+        term_text = (text_ptrs && block.size() > 0) ? text_ptrs[block.size() - 1] : nullptr;
+        if (!term_text) term_text = last.text.c_str();
+    }
+    EmitExitTrampoline(a, vcpu, last, next_rip, term_text, term_text ? last.addr : 0);
 
     void* fn = nullptr;
     Error err = rt->add(&fn, &code);
