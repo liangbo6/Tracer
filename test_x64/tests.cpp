@@ -1,6 +1,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
+#include <chrono>
 #include <vector>
 #include "tests.h"
 #include "virtual_cpu.h"
@@ -286,14 +287,19 @@ int RunTraceCLI(const char* pe_path, uint64_t entry_rva, uint64_t trace_after, c
     InitTraceBuffer(100000, output);
     SetTracingEnabled(engine.IsTracing());
     SetTraceStartAfter(trace_after);
+    auto t0 = std::chrono::steady_clock::now();
     bool ok = engine.ExecutePE(&cpu);
+    auto t1 = std::chrono::steady_clock::now();
+    double sec = std::chrono::duration<double>(t1 - t0).count();
     if (g_trace_buffer) {
         g_trace_buffer->FinalFlush();
         if (!ok) printf("(trace aborted)\n");
     }
     DestroyTraceBuffer();
     VirtualCPU_Cleanup(&cpu);
-    printf("Trace %s (RAX = 0x%llx)\n", ok ? "complete" : "incomplete",
-           (unsigned long long)cpu.regs[VCPU_RAX]);
+    printf("Trace %s (RAX = 0x%llx, %zu JIT blocks, %.2f s)\n",
+           ok ? "complete" : "incomplete",
+           (unsigned long long)cpu.regs[VCPU_RAX],
+           engine.GetCompiledCount(), sec);
     return ok ? 0 : 1;
 }
