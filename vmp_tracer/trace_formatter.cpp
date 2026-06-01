@@ -28,7 +28,7 @@ int FormatTraceSlot(const TraceSlot& s, char* buf, size_t buf_size) {
 }
 
 void FlushTraceSlots(const TraceSlot* slots, size_t count,
-                     void (*output_fn)(const char* line)) {
+                     void (*output_fn)(const char* line), FILE* default_out) {
     char line[2048];
 
     if (output_fn) {
@@ -46,5 +46,5 @@ void FlushTraceSlots(const TraceSlot* slots, size_t count,
         batch.append(line, (size_t)len);
         batch.push_back('\n');
     }
-    std::fwrite(batch.data(), 1, batch.size(), stdout);
+    std::fwrite(batch.data(), 1, batch.size(), default_out);
 }

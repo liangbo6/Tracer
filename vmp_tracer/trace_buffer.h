@@ -11,6 +11,7 @@
 #pragma once
 #include <cstdint>
 #include <cstddef>
+#include <cstdio>
 
 struct VirtualCPU;
 
@@ -34,6 +35,9 @@ public:
     // Set custom output function (nullptr = default printf to stdout).
     void SetOutput(void (*fn)(const char* line));
 
+    // Set output file (nullptr = stdout).
+    void SetOutputFile(FILE* f);
+
     size_t Count() const;
 
 private:
@@ -48,6 +52,7 @@ private:
     volatile size_t write_pos_;
 
     void (*output_fn_)(const char* line);
+    FILE* output_file_;
 
     void FlushRange(size_t count);
 };
@@ -55,5 +60,5 @@ private:
 // Global instance — InitTraceBuffer/DestroyTraceBuffer manage lifecycle.
 extern TraceRingBuffer* g_trace_buffer;
 
-void InitTraceBuffer(size_t batch_size = 10000);
+void InitTraceBuffer(size_t batch_size = 10000, const char* filename = nullptr);
 void DestroyTraceBuffer();

@@ -10,6 +10,7 @@
 #pragma once
 #include <cstdint>
 #include <cstddef>
+#include <cstdio>
 
 // Slot data layout matching TraceRingBuffer::Slot (without the class dependency).
 struct TraceSlot {
@@ -26,4 +27,5 @@ int FormatTraceSlot(const TraceSlot& s, char* buf, size_t buf_size);
 // Flush a range of slots using the given output function.
 // If output_fn is nullptr, uses default printf to stdout.
 void FlushTraceSlots(const TraceSlot* slots, size_t count,
-                     void (*output_fn)(const char* line));
+                     void (*output_fn)(const char* line),
+                     FILE* default_out = stdout);

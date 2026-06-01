@@ -12,12 +12,13 @@ static const int kRegIndices[] = {
 };
 
 TraceRingBuffer::TraceRingBuffer(size_t batch_size)
-    : batch_size_(batch_size), write_pos_(0), output_fn_(nullptr) {
+    : batch_size_(batch_size), write_pos_(0), output_fn_(nullptr), output_file_(nullptr) {
     slots_ = new Slot[batch_size_];
 }
 
 TraceRingBuffer::~TraceRingBuffer() {
     delete[] slots_;
+    if (output_file_ && output_file_ != stdout) fclose(output_file_);
 }
 
 // Push is called from JIT code (via TraceAfterInstr).
@@ -56,8 +57,12 @@ void TraceRingBuffer::SetOutput(void (*fn)(const char* line)) {
     output_fn_ = fn;
 }
 
+void TraceRingBuffer::SetOutputFile(FILE* f) {
+    output_file_ = f;
+}
+
 void TraceRingBuffer::FlushRange(size_t count) {
-    FlushTraceSlots(reinterpret_cast<const TraceSlot*>(slots_), count, output_fn_);
+    FlushTraceSlots(reinterpret_cast<const TraceSlot*>(slots_), count, output_fn_, output_file_);
 }
 
 void TraceRingBuffer::FinalFlush() {
@@ -74,9 +79,13 @@ size_t TraceRingBuffer::Count() const {
 
 TraceRingBuffer* g_trace_buffer = nullptr;
 
-void InitTraceBuffer(size_t batch_size) {
+void InitTraceBuffer(size_t batch_size, const char* filename) {
     DestroyTraceBuffer();
     g_trace_buffer = new TraceRingBuffer(batch_size);
+    if (filename) {
+        FILE* f = fopen(filename, "w");
+        if (f) g_trace_buffer->SetOutputFile(f);
+    }
 }
 
 void DestroyTraceBuffer() {
