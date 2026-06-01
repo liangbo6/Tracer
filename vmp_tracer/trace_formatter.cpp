@@ -6,6 +6,7 @@
 #include "trace_formatter.h"
 #include <cstdio>
 #include <cstring>
+#include <string>
 
 static const char* kRegNames[] = {
     "eflags", "rax", "rcx", "rdx", "r8", "r9",
@@ -28,12 +29,22 @@ int FormatTraceSlot(const TraceSlot& s, char* buf, size_t buf_size) {
 
 void FlushTraceSlots(const TraceSlot* slots, size_t count,
                      void (*output_fn)(const char* line)) {
-    char buf[2048];
-    for (size_t i = 0; i < count; i++) {
-        FormatTraceSlot(slots[i], buf, sizeof(buf));
-        if (output_fn)
-            output_fn(buf);
-        else
-            std::printf("%s\n", buf);
+    char line[2048];
+
+    if (output_fn) {
+        for (size_t i = 0; i < count; i++) {
+            FormatTraceSlot(slots[i], line, sizeof(line));
+            output_fn(line);
+        }
+        return;
     }
+
+    std::string batch;
+    batch.reserve(count * 200);
+    for (size_t i = 0; i < count; i++) {
+        int len = FormatTraceSlot(slots[i], line, sizeof(line));
+        batch.append(line, (size_t)len);
+        batch.push_back('\n');
+    }
+    std::fwrite(batch.data(), 1, batch.size(), stdout);
 }
