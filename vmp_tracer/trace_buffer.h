@@ -21,8 +21,8 @@ public:
     ~TraceRingBuffer();
 
     // Called from JIT code — no allocation, no IO.
-    // Copies register snapshot from cpu into the ring buffer.
-    void Push(uint64_t rip, const char* instr_text, const VirtualCPU* cpu);
+    // Copies register snapshot from cpu into the ring buffer. rip is taken from cpu->rip.
+    void Push(const char* instr_text, const VirtualCPU* cpu);
 
     // Called from HOST code after each basic block execution.
     // Safely flushes accumulated slots using the output callback.

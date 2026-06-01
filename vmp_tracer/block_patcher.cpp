@@ -60,8 +60,8 @@ static void EmitPerInsnTrace(Assembler& a, uint64_t vcpu, uint64_t rip, const ch
     a.mov(rax, rip); a.mov(qword_ptr(r15, (int)kRipOffset), rax);
     a.mov(qword_ptr(r15, (int)kTraceRspOff), rsp);
     a.mov(rsp, qword_ptr(r15, (int)kSavedRspOff));
-    a.mov(rcx, vcpu); a.mov(rdx, rip);
-    a.mov(r8, reinterpret_cast<uint64_t>(text));
+    a.mov(rcx, vcpu);
+    a.mov(rdx, reinterpret_cast<uint64_t>(text));
     a.sub(rsp, 0x28);
     a.call(reinterpret_cast<uint64_t>(&TraceAfterBlock));
     a.add(rsp, 0x28);
@@ -120,8 +120,8 @@ static void EmitMirrorStub(Assembler& a, uint64_t vcpu, Label& L_target,
     a.mov(rax, block_rip); a.mov(qword_ptr(r15, (int)kRipOffset), rax);
     a.mov(r12, rsp);  // save sim RSP
     a.mov(rsp, qword_ptr(r15, (int)kSavedRspOff));  // switch to real RSP
-    a.mov(rcx, vcpu); a.mov(rdx, block_rip);
-    a.mov(r8, reinterpret_cast<uint64_t>(text));
+    a.mov(rcx, vcpu);
+    a.mov(rdx, reinterpret_cast<uint64_t>(text));
     a.sub(rsp, 0x28);
     a.call(reinterpret_cast<uint64_t>(&TraceAfterBlock));
     a.add(rsp, 0x28);
@@ -245,8 +245,8 @@ static void EmitExitTrampoline(Assembler& a, uint64_t vcpu,
     if (term_text && term_rip) {
         a.mov(rax, term_rip);
         a.mov(qword_ptr(r15, (int)kRipOffset), rax);
-        a.mov(rcx, vcpu); a.mov(rdx, term_rip);
-        a.mov(r8, reinterpret_cast<uint64_t>(term_text));
+        a.mov(rcx, vcpu);
+        a.mov(rdx, reinterpret_cast<uint64_t>(term_text));
         a.sub(rsp, 0x28);
         a.call(reinterpret_cast<uint64_t>(&TraceAfterBlock));
         a.add(rsp, 0x28);

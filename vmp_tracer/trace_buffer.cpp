@@ -25,9 +25,9 @@ TraceRingBuffer::~TraceRingBuffer() {
 // Direct access like "Slot& s = slots_[pos]; s.rip = ..." crashes when called from
 // JIT-executed code (possibly due to heap segment access from executable memory).
 // Stack-local access is always safe, and memcpy to heap works reliably.
-void TraceRingBuffer::Push(uint64_t rip, const char* instr_text, const VirtualCPU* cpu) {
+void TraceRingBuffer::Push(const char* instr_text, const VirtualCPU* cpu) {
     Slot ls;
-    ls.rip = rip;
+    ls.rip = cpu->rip;
     ls.flags = cpu->flags;
     ls.instr_text = instr_text;
     for (int i = 0; i < 16; i++)

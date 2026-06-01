@@ -34,12 +34,12 @@ extern "C" void TraceAfterInstr(VirtualCPU* cpu, uint64_t rip, const char* instr
     ++g_instr_count;
     // No I/O in JIT context — just skip the Push until threshold reached.
     if (!g_trace_active) return;
-    g_trace_buffer->Push(rip, instr_text, cpu);
+    g_trace_buffer->Push(instr_text, cpu);
 }
 
-extern "C" void TraceAfterBlock(VirtualCPU* cpu, uint64_t rip, const char* instr_text) {
+extern "C" void TraceAfterBlock(VirtualCPU* cpu, const char* instr_text) {
     if (!g_tracing || !g_trace_buffer) return;
     ++g_instr_count;
     if (!g_trace_active) return;
-    g_trace_buffer->Push(rip, instr_text, cpu);
+    g_trace_buffer->Push(instr_text, cpu);
 }
