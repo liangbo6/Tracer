@@ -10,13 +10,12 @@
 #pragma once
 #include <cstdint>
 #include <cstddef>
+#include <cstdlib>
 #include <unordered_map>
 #include <vector>
 #include <string>
-#include <windows.h>
 
 struct VirtualCPU;
-class VirtualMemory;
 class JITCompiler;
 class NativeBridge;
 
@@ -37,7 +36,7 @@ struct CachedBlock {
     CachedBlock(CachedBlock&&) = default;
     CachedBlock& operator=(CachedBlock&&) = default;
     ~CachedBlock() {
-        for (auto p : text_ptrs) free(const_cast<char*>(p));
+        for (auto p : text_ptrs) std::free(const_cast<char*>(p));
         // NOTE: exec_mem is NOT freed here — managed by JitRuntime or VirtualAlloc elsewhere
     }
 };
