@@ -2,8 +2,7 @@
 build/
 cmake-build-*/
 
-# Logs & artifacts
-logs/
+# artifacts
 out/
 test_x64/hello*
 hello_world*.txt
