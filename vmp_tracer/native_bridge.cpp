@@ -53,6 +53,9 @@ NativeBridge::NativeCallFunc NativeBridge::GetOrCreateTrampoline(uint64_t target
     auto it = trampolines_.find(target);
     if (it != trampolines_.end()) return it->second;
 
+    static constexpr int kRipOff   = (int)offsetof(VirtualCPU, rip);
+    static constexpr int kFlagsOff = (int)offsetof(VirtualCPU, flags);
+
     auto* rt = static_cast<JitRuntime*>(rt_);
     CodeHolder code;
     code.init(rt->environment());
@@ -76,31 +79,31 @@ NativeBridge::NativeCallFunc NativeBridge::GetOrCreateTrampoline(uint64_t target
     // EmitCallIndirect pushed return address to the top of the simulated stack.
     // Must read it BEFORE the RSP switch because the shadow space allocation
     // (sub rsp, 0x28) would overwrite it on the simulated stack.
-    a.mov(rax, qword_ptr(r15, 4 * 8)); // rax = simulated RSP
+    a.mov(rax, qword_ptr(r15, (int)VCPU_RSP * 8)); // rax = simulated RSP
     a.mov(rbx, qword_ptr(rax));         // rbx = return address (saved in non-volatile)
 
     // Advance simulated RSP past the return address (pop it off)
     a.add(rax, 8);
-    a.mov(qword_ptr(r15, 4 * 8), rax); // cpu->regs[VCPU_RSP] += 8
+    a.mov(qword_ptr(r15, (int)VCPU_RSP * 8), rax); // cpu->regs[VCPU_RSP] += 8
 
     // Load argument registers from VirtualCPU (before RSP switch because
     // VReg uses rcx as base, and rcx will be overwritten by VirtualCPU_RCX)
-    a.mov(rcx, qword_ptr(r15, 1 * 8));
-    a.mov(rdx, qword_ptr(r15, 2 * 8));
-    a.mov(r8,  qword_ptr(r15, 8 * 8));
-    a.mov(r9,  qword_ptr(r15, 9 * 8));
+    a.mov(rcx, qword_ptr(r15, (int)VCPU_RCX * 8));
+    a.mov(rdx, qword_ptr(r15, (int)VCPU_RDX * 8));
+    a.mov(r8,  qword_ptr(r15, (int)VCPU_R8 * 8));
+    a.mov(r9,  qword_ptr(r15, (int)VCPU_R9 * 8));
 
     // Switch to simulated stack, ensure 16-byte alignment, allocate shadow space
-    a.mov(rsp, qword_ptr(r15, 4 * 8));
+    a.mov(rsp, qword_ptr(r15, (int)VCPU_RSP * 8));
     a.and_(rsp, -16);             // Force 16-byte alignment
     a.sub(rsp, 0x28);             // Shadow space (32 bytes = 4 register homes)
 
     // Load other non-volatile registers from VirtualCPU
-    a.mov(rbp, qword_ptr(r15, 5 * 8));
-    a.mov(rsi, qword_ptr(r15, 6 * 8));
-    a.mov(rdi, qword_ptr(r15, 7 * 8));
-    a.mov(r13, qword_ptr(r15, 13 * 8));
-    a.mov(r14, qword_ptr(r15, 14 * 8));
+    a.mov(rbp, qword_ptr(r15, (int)VCPU_RBP * 8));
+    a.mov(rsi, qword_ptr(r15, (int)VCPU_RSI * 8));
+    a.mov(rdi, qword_ptr(r15, (int)VCPU_RDI * 8));
+    a.mov(r13, qword_ptr(r15, (int)VCPU_R13 * 8));
+    a.mov(r14, qword_ptr(r15, (int)VCPU_R14 * 8));
 
     // Load target address and call
     a.mov(rax, target);
@@ -108,28 +111,27 @@ NativeBridge::NativeCallFunc NativeBridge::GetOrCreateTrampoline(uint64_t target
 
     // Unwind shadow space, store simulated RSP back to VirtualCPU
     a.add(rsp, 0x28);
-    a.mov(qword_ptr(r15, 4 * 8), rsp);
+    a.mov(qword_ptr(r15, (int)VCPU_RSP * 8), rsp);
 
     // Restore real RSP
     a.mov(rsp, r12);
 
     // Store volatile registers back to VirtualCPU
-    a.mov(qword_ptr(r15, 0 * 8),  rax);  // Return value
-    a.mov(qword_ptr(r15, 1 * 8),  rcx);
-    a.mov(qword_ptr(r15, 2 * 8),  rdx);
-    a.mov(qword_ptr(r15, 8 * 8),  r8);
-    a.mov(qword_ptr(r15, 9 * 8),  r9);
-    a.mov(qword_ptr(r15, 10 * 8), r10);
-    a.mov(qword_ptr(r15, 11 * 8), r11);
+    a.mov(qword_ptr(r15, (int)VCPU_RAX * 8),  rax);  // Return value
+    a.mov(qword_ptr(r15, (int)VCPU_RCX * 8),  rcx);
+    a.mov(qword_ptr(r15, (int)VCPU_RDX * 8),  rdx);
+    a.mov(qword_ptr(r15, (int)VCPU_R8 * 8),  r8);
+    a.mov(qword_ptr(r15, (int)VCPU_R9 * 8),  r9);
+    a.mov(qword_ptr(r15, (int)VCPU_R10 * 8), r10);
+    a.mov(qword_ptr(r15, (int)VCPU_R11 * 8), r11);
 
-    // Save flags
+    // Store flags and return address back to VirtualCPU
     a.pushfq();
     a.pop(rax);
-    // flags offset: regs[16] (128 bytes) + rip (8 bytes) = 136
-    a.mov(qword_ptr(r15, 136), rax);
+    a.mov(qword_ptr(r15, kFlagsOff), rax);
 
     // Set cpu->rip from saved return address (was stashed in rbx at entry)
-    a.mov(qword_ptr(r15, 128), rbx);
+    a.mov(qword_ptr(r15, kRipOff), rbx);
 
     // Restore non-volatile registers (reverse push order)
     a.pop(r15);

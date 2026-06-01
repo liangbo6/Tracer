@@ -47,15 +47,15 @@ static void EmitJccTest(Assembler& a, int cc, Label& taken) {
 
 static void EmitPerInsnTrace(Assembler& a, uint64_t vcpu, uint64_t rip, const char* text) {
     a.push(r15); a.mov(r15, vcpu);
-    a.mov(qword_ptr(r15, 0*8), rax);   a.mov(qword_ptr(r15, 1*8), rcx);
-    a.mov(qword_ptr(r15, 2*8), rdx);   a.mov(qword_ptr(r15, 3*8), rbx);
-    a.lea(rax, ptr(rsp, 8)); a.mov(qword_ptr(r15, 4*8), rax);
-    a.mov(qword_ptr(r15, 5*8), rbp);   a.mov(qword_ptr(r15, 6*8), rsi);
-    a.mov(qword_ptr(r15, 7*8), rdi);   a.mov(qword_ptr(r15, 8*8), r8);
-    a.mov(qword_ptr(r15, 9*8), r9);    a.mov(qword_ptr(r15, 10*8), r10);
-    a.mov(qword_ptr(r15, 11*8), r11);  a.mov(qword_ptr(r15, 12*8), r12);
-    a.mov(qword_ptr(r15, 13*8), r13);  a.mov(qword_ptr(r15, 14*8), r14);
-    a.pop(rax); a.mov(qword_ptr(r15, 15*8), rax);
+    a.mov(qword_ptr(r15, (int)VCPU_RAX * 8), rax);   a.mov(qword_ptr(r15, (int)VCPU_RCX * 8), rcx);
+    a.mov(qword_ptr(r15, (int)VCPU_RDX * 8), rdx);   a.mov(qword_ptr(r15, (int)VCPU_RBX * 8), rbx);
+    a.lea(rax, ptr(rsp, 8)); a.mov(qword_ptr(r15, (int)VCPU_RSP * 8), rax);
+    a.mov(qword_ptr(r15, (int)VCPU_RBP * 8), rbp);   a.mov(qword_ptr(r15, (int)VCPU_RSI * 8), rsi);
+    a.mov(qword_ptr(r15, (int)VCPU_RDI * 8), rdi);   a.mov(qword_ptr(r15, (int)VCPU_R8 * 8), r8);
+    a.mov(qword_ptr(r15, (int)VCPU_R9 * 8), r9);    a.mov(qword_ptr(r15, (int)VCPU_R10 * 8), r10);
+    a.mov(qword_ptr(r15, (int)VCPU_R11 * 8), r11);  a.mov(qword_ptr(r15, (int)VCPU_R12 * 8), r12);
+    a.mov(qword_ptr(r15, (int)VCPU_R13 * 8), r13);  a.mov(qword_ptr(r15, (int)VCPU_R14 * 8), r14);
+    a.pop(rax); a.mov(qword_ptr(r15, (int)VCPU_R15 * 8), rax);
     a.pushfq(); a.pop(rax); a.mov(qword_ptr(r15, (int)kFlagsOffset), rax);
     a.mov(rax, rip); a.mov(qword_ptr(r15, (int)kRipOffset), rax);
     a.mov(qword_ptr(r15, (int)kTraceRspOff), rsp);
@@ -68,14 +68,14 @@ static void EmitPerInsnTrace(Assembler& a, uint64_t vcpu, uint64_t rip, const ch
     a.mov(r15, vcpu);
     a.mov(rsp, qword_ptr(r15, (int)kTraceRspOff));
     a.push(qword_ptr(r15, (int)kFlagsOffset)); a.popfq();
-    a.mov(rax, qword_ptr(r15, 0*8));   a.mov(rcx, qword_ptr(r15, 1*8));
-    a.mov(rdx, qword_ptr(r15, 2*8));   a.mov(rbx, qword_ptr(r15, 3*8));
-    a.mov(rbp, qword_ptr(r15, 5*8));   a.mov(rsi, qword_ptr(r15, 6*8));
-    a.mov(rdi, qword_ptr(r15, 7*8));   a.mov(r8,  qword_ptr(r15, 8*8));
-    a.mov(r9,  qword_ptr(r15, 9*8));   a.mov(r10, qword_ptr(r15, 10*8));
-    a.mov(r11, qword_ptr(r15, 11*8));  a.mov(r12, qword_ptr(r15, 12*8));
-    a.mov(r13, qword_ptr(r15, 13*8));  a.mov(r14, qword_ptr(r15, 14*8));
-    a.mov(r15, qword_ptr(r15, 15*8));
+    a.mov(rax, qword_ptr(r15, (int)VCPU_RAX * 8));   a.mov(rcx, qword_ptr(r15, (int)VCPU_RCX * 8));
+    a.mov(rdx, qword_ptr(r15, (int)VCPU_RDX * 8));   a.mov(rbx, qword_ptr(r15, (int)VCPU_RBX * 8));
+    a.mov(rbp, qword_ptr(r15, (int)VCPU_RBP * 8));   a.mov(rsi, qword_ptr(r15, (int)VCPU_RSI * 8));
+    a.mov(rdi, qword_ptr(r15, (int)VCPU_RDI * 8));   a.mov(r8,  qword_ptr(r15, (int)VCPU_R8 * 8));
+    a.mov(r9,  qword_ptr(r15, (int)VCPU_R9 * 8));   a.mov(r10, qword_ptr(r15, (int)VCPU_R10 * 8));
+    a.mov(r11, qword_ptr(r15, (int)VCPU_R11 * 8));  a.mov(r12, qword_ptr(r15, (int)VCPU_R12 * 8));
+    a.mov(r13, qword_ptr(r15, (int)VCPU_R13 * 8));  a.mov(r14, qword_ptr(r15, (int)VCPU_R14 * 8));
+    a.mov(r15, qword_ptr(r15, (int)VCPU_R15 * 8));
 }
 
 static void EmitLoadStub(Assembler& a, uint64_t vcpu, Label& L_next) {
@@ -83,23 +83,23 @@ static void EmitLoadStub(Assembler& a, uint64_t vcpu, Label& L_next) {
     a.push(r12); a.push(r13); a.push(r14); a.push(r15);
     a.mov(r15, vcpu);
     a.mov(qword_ptr(r15, (int)kSavedRspOff), rsp);
-    a.mov(rsp, qword_ptr(r15, 4*8));
-    a.mov(rbx, qword_ptr(r15, 3*8));
-    a.mov(rbp, qword_ptr(r15, 5*8));
-    a.mov(rdi, qword_ptr(r15, 7*8));
-    a.mov(rsi, qword_ptr(r15, 6*8));
-    a.mov(r12, qword_ptr(r15, 12*8));
-    a.mov(r13, qword_ptr(r15, 13*8));
-    a.mov(r14, qword_ptr(r15, 14*8));
-    a.mov(rax, qword_ptr(r15, 0*8));
-    a.mov(rcx, qword_ptr(r15, 1*8));
-    a.mov(rdx, qword_ptr(r15, 2*8));
-    a.mov(r8,  qword_ptr(r15, 8*8));
-    a.mov(r9,  qword_ptr(r15, 9*8));
-    a.mov(r10, qword_ptr(r15, 10*8));
-    a.mov(r11, qword_ptr(r15, 11*8));
+    a.mov(rsp, qword_ptr(r15, (int)VCPU_RSP * 8));
+    a.mov(rbx, qword_ptr(r15, (int)VCPU_RBX * 8));
+    a.mov(rbp, qword_ptr(r15, (int)VCPU_RBP * 8));
+    a.mov(rdi, qword_ptr(r15, (int)VCPU_RDI * 8));
+    a.mov(rsi, qword_ptr(r15, (int)VCPU_RSI * 8));
+    a.mov(r12, qword_ptr(r15, (int)VCPU_R12 * 8));
+    a.mov(r13, qword_ptr(r15, (int)VCPU_R13 * 8));
+    a.mov(r14, qword_ptr(r15, (int)VCPU_R14 * 8));
+    a.mov(rax, qword_ptr(r15, (int)VCPU_RAX * 8));
+    a.mov(rcx, qword_ptr(r15, (int)VCPU_RCX * 8));
+    a.mov(rdx, qword_ptr(r15, (int)VCPU_RDX * 8));
+    a.mov(r8,  qword_ptr(r15, (int)VCPU_R8 * 8));
+    a.mov(r9,  qword_ptr(r15, (int)VCPU_R9 * 8));
+    a.mov(r10, qword_ptr(r15, (int)VCPU_R10 * 8));
+    a.mov(r11, qword_ptr(r15, (int)VCPU_R11 * 8));
     a.push(qword_ptr(r15, (int)kFlagsOffset)); a.popfq();
-    a.mov(r15, qword_ptr(r15, 15*8));
+    a.mov(r15, qword_ptr(r15, (int)VCPU_R15 * 8));
     a.jmp(L_next);
 }
 
@@ -107,15 +107,15 @@ static void EmitMirrorStub(Assembler& a, uint64_t vcpu, Label& L_target,
                            uint64_t block_rip, const char* text, bool tracing) {
     if (!tracing) { a.jmp(L_target); return; }
     a.push(r15); a.mov(r15, vcpu);
-    a.mov(qword_ptr(r15, 0*8), rax); a.mov(qword_ptr(r15, 1*8), rcx);
-    a.mov(qword_ptr(r15, 2*8), rdx); a.mov(qword_ptr(r15, 3*8), rbx);
-    a.lea(rax, ptr(rsp, 8)); a.mov(qword_ptr(r15, 4*8), rax);
-    a.mov(qword_ptr(r15, 5*8), rbp); a.mov(qword_ptr(r15, 6*8), rsi);
-    a.mov(qword_ptr(r15, 7*8), rdi); a.mov(qword_ptr(r15, 8*8), r8);
-    a.mov(qword_ptr(r15, 9*8), r9);  a.mov(qword_ptr(r15, 10*8), r10);
-    a.mov(qword_ptr(r15, 11*8), r11); a.mov(qword_ptr(r15, 12*8), r12);
-    a.mov(qword_ptr(r15, 13*8), r13); a.mov(qword_ptr(r15, 14*8), r14);
-    a.pop(rax); a.mov(qword_ptr(r15, 15*8), rax);
+    a.mov(qword_ptr(r15, (int)VCPU_RAX * 8), rax); a.mov(qword_ptr(r15, (int)VCPU_RCX * 8), rcx);
+    a.mov(qword_ptr(r15, (int)VCPU_RDX * 8), rdx); a.mov(qword_ptr(r15, (int)VCPU_RBX * 8), rbx);
+    a.lea(rax, ptr(rsp, 8)); a.mov(qword_ptr(r15, (int)VCPU_RSP * 8), rax);
+    a.mov(qword_ptr(r15, (int)VCPU_RBP * 8), rbp); a.mov(qword_ptr(r15, (int)VCPU_RSI * 8), rsi);
+    a.mov(qword_ptr(r15, (int)VCPU_RDI * 8), rdi); a.mov(qword_ptr(r15, (int)VCPU_R8 * 8), r8);
+    a.mov(qword_ptr(r15, (int)VCPU_R9 * 8), r9);  a.mov(qword_ptr(r15, (int)VCPU_R10 * 8), r10);
+    a.mov(qword_ptr(r15, (int)VCPU_R11 * 8), r11); a.mov(qword_ptr(r15, (int)VCPU_R12 * 8), r12);
+    a.mov(qword_ptr(r15, (int)VCPU_R13 * 8), r13); a.mov(qword_ptr(r15, (int)VCPU_R14 * 8), r14);
+    a.pop(rax); a.mov(qword_ptr(r15, (int)VCPU_R15 * 8), rax);
     a.pushfq(); a.pop(rax); a.mov(qword_ptr(r15, (int)kFlagsOffset), rax);
     a.mov(rax, block_rip); a.mov(qword_ptr(r15, (int)kRipOffset), rax);
     a.mov(r12, rsp);  // save sim RSP
@@ -128,15 +128,15 @@ static void EmitMirrorStub(Assembler& a, uint64_t vcpu, Label& L_target,
     a.mov(rsp, r12);  // restore sim RSP, r12 reloaded from VCPU below
     a.mov(r15, vcpu);
     a.push(qword_ptr(r15, (int)kFlagsOffset)); a.popfq();
-    a.mov(rax, qword_ptr(r15, 0*8)); a.mov(rcx, qword_ptr(r15, 1*8));
-    a.mov(rdx, qword_ptr(r15, 2*8)); a.mov(rbx, qword_ptr(r15, 3*8));
-    a.mov(rsp, qword_ptr(r15, 4*8));
-    a.mov(rbp, qword_ptr(r15, 5*8)); a.mov(rsi, qword_ptr(r15, 6*8));
-    a.mov(rdi, qword_ptr(r15, 7*8)); a.mov(r8,  qword_ptr(r15, 8*8));
-    a.mov(r9,  qword_ptr(r15, 9*8)); a.mov(r10, qword_ptr(r15, 10*8));
-    a.mov(r11, qword_ptr(r15, 11*8)); a.mov(r12, qword_ptr(r15, 12*8));
-    a.mov(r13, qword_ptr(r15, 13*8)); a.mov(r14, qword_ptr(r15, 14*8));
-    a.mov(r15, qword_ptr(r15, 15*8));
+    a.mov(rax, qword_ptr(r15, (int)VCPU_RAX * 8)); a.mov(rcx, qword_ptr(r15, (int)VCPU_RCX * 8));
+    a.mov(rdx, qword_ptr(r15, (int)VCPU_RDX * 8)); a.mov(rbx, qword_ptr(r15, (int)VCPU_RBX * 8));
+    a.mov(rsp, qword_ptr(r15, (int)VCPU_RSP * 8));
+    a.mov(rbp, qword_ptr(r15, (int)VCPU_RBP * 8)); a.mov(rsi, qword_ptr(r15, (int)VCPU_RSI * 8));
+    a.mov(rdi, qword_ptr(r15, (int)VCPU_RDI * 8)); a.mov(r8,  qword_ptr(r15, (int)VCPU_R8 * 8));
+    a.mov(r9,  qword_ptr(r15, (int)VCPU_R9 * 8)); a.mov(r10, qword_ptr(r15, (int)VCPU_R10 * 8));
+    a.mov(r11, qword_ptr(r15, (int)VCPU_R11 * 8)); a.mov(r12, qword_ptr(r15, (int)VCPU_R12 * 8));
+    a.mov(r13, qword_ptr(r15, (int)VCPU_R13 * 8)); a.mov(r14, qword_ptr(r15, (int)VCPU_R14 * 8));
+    a.mov(r15, qword_ptr(r15, (int)VCPU_R15 * 8));
     a.jmp(L_target);
 }
 
@@ -231,15 +231,15 @@ static void EmitExitTrampoline(Assembler& a, uint64_t vcpu,
                                 const DecodedInstr& last, uint64_t next_rip,
                                 const char* term_text, uint64_t term_rip) {
     a.push(r15); a.mov(r15, vcpu);
-    a.mov(qword_ptr(r15, 0*8), rax); a.mov(qword_ptr(r15, 1*8), rcx);
-    a.mov(qword_ptr(r15, 2*8), rdx); a.mov(qword_ptr(r15, 3*8), rbx);
-    a.lea(rax, ptr(rsp, 8)); a.mov(qword_ptr(r15, 4*8), rax);
-    a.mov(qword_ptr(r15, 5*8), rbp); a.mov(qword_ptr(r15, 6*8), rsi);
-    a.mov(qword_ptr(r15, 7*8), rdi); a.mov(qword_ptr(r15, 8*8), r8);
-    a.mov(qword_ptr(r15, 9*8), r9);  a.mov(qword_ptr(r15, 10*8), r10);
-    a.mov(qword_ptr(r15, 11*8), r11); a.mov(qword_ptr(r15, 12*8), r12);
-    a.mov(qword_ptr(r15, 13*8), r13); a.mov(qword_ptr(r15, 14*8), r14);
-    a.pop(rax); a.mov(qword_ptr(r15, 15*8), rax);
+    a.mov(qword_ptr(r15, (int)VCPU_RAX * 8), rax); a.mov(qword_ptr(r15, (int)VCPU_RCX * 8), rcx);
+    a.mov(qword_ptr(r15, (int)VCPU_RDX * 8), rdx); a.mov(qword_ptr(r15, (int)VCPU_RBX * 8), rbx);
+    a.lea(rax, ptr(rsp, 8)); a.mov(qword_ptr(r15, (int)VCPU_RSP * 8), rax);
+    a.mov(qword_ptr(r15, (int)VCPU_RBP * 8), rbp); a.mov(qword_ptr(r15, (int)VCPU_RSI * 8), rsi);
+    a.mov(qword_ptr(r15, (int)VCPU_RDI * 8), rdi); a.mov(qword_ptr(r15, (int)VCPU_R8 * 8), r8);
+    a.mov(qword_ptr(r15, (int)VCPU_R9 * 8), r9);  a.mov(qword_ptr(r15, (int)VCPU_R10 * 8), r10);
+    a.mov(qword_ptr(r15, (int)VCPU_R11 * 8), r11); a.mov(qword_ptr(r15, (int)VCPU_R12 * 8), r12);
+    a.mov(qword_ptr(r15, (int)VCPU_R13 * 8), r13); a.mov(qword_ptr(r15, (int)VCPU_R14 * 8), r14);
+    a.pop(rax); a.mov(qword_ptr(r15, (int)VCPU_R15 * 8), rax);
     a.pushfq(); a.pop(rax); a.mov(qword_ptr(r15, (int)kFlagsOffset), rax);
     a.mov(rsp, qword_ptr(r15, (int)kSavedRspOff));
     if (term_text && term_rip) {
@@ -255,8 +255,8 @@ static void EmitExitTrampoline(Assembler& a, uint64_t vcpu,
                 || (last.op_count > 1 && last.op_types[1] == 2 && last.mem_is_rip_relative);
     if (rip_rel && last.is_call) {
         uint64_t iat_addr = last.addr + last.length + static_cast<uint64_t>(last.mem_disp);
-        a.mov(rax, qword_ptr(r15, 4*8)); a.sub(rax, 8);
-        a.mov(qword_ptr(r15, 4*8), rax); a.mov(rcx, next_rip);
+        a.mov(rax, qword_ptr(r15, (int)VCPU_RSP * 8)); a.sub(rax, 8);
+        a.mov(qword_ptr(r15, (int)VCPU_RSP * 8), rax); a.mov(rcx, next_rip);
         a.mov(qword_ptr(rax), rcx);
         a.mov(rax, qword_ptr(iat_addr));
         a.mov(qword_ptr(r15, (int)kRipOffset), rax);
@@ -265,12 +265,12 @@ static void EmitExitTrampoline(Assembler& a, uint64_t vcpu,
         a.mov(rax, qword_ptr(iat_addr));
         a.mov(qword_ptr(r15, (int)kRipOffset), rax);
     } else if (last.is_ret) {
-        a.mov(rax, qword_ptr(r15, 4*8)); a.mov(rcx, qword_ptr(rax));
-        a.add(rax, 8); a.mov(qword_ptr(r15, 4*8), rax);
+        a.mov(rax, qword_ptr(r15, (int)VCPU_RSP * 8)); a.mov(rcx, qword_ptr(rax));
+        a.add(rax, 8); a.mov(qword_ptr(r15, (int)VCPU_RSP * 8), rax);
         a.mov(qword_ptr(r15, (int)kRipOffset), rcx);
     } else if (last.is_call) {
-        a.mov(rax, qword_ptr(r15, 4*8)); a.sub(rax, 8);
-        a.mov(qword_ptr(r15, 4*8), rax); a.mov(rcx, next_rip);
+        a.mov(rax, qword_ptr(r15, (int)VCPU_RSP * 8)); a.sub(rax, 8);
+        a.mov(qword_ptr(r15, (int)VCPU_RSP * 8), rax); a.mov(rcx, next_rip);
         a.mov(qword_ptr(rax), rcx);
         if (last.branch_target != 0) a.mov(rax, last.branch_target);
         else if (last.op_types[0]==1 && last.reg_ids[0]>=0) a.mov(rax, qword_ptr(r15, last.reg_ids[0]*8));
