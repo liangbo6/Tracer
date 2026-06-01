@@ -4,7 +4,6 @@
 #include "trace_callback.h"
 #include <asmjit/core.h>
 #include <asmjit/x86.h>
-#include <Zydis/Zydis.h>
 #include <cstring>
 #include <cstdio>
 #include <windows.h>
@@ -16,37 +15,6 @@ static constexpr size_t kRipOffset   = offsetof(VirtualCPU, rip);
 static constexpr size_t kFlagsOffset = offsetof(VirtualCPU, flags);
 static constexpr size_t kSavedRspOff = offsetof(VirtualCPU, saved_real_rsp);
 static constexpr size_t kTraceRspOff = offsetof(VirtualCPU, trace_temp_rsp);
-static const uint64_t kMarker = 0xDEADBEEFCAFEBABEULL;
-
-std::vector<RipFixup> CollectRipFixups(const uint8_t* code, size_t size, uint64_t orig_rip) {
-    std::vector<RipFixup> fixups;
-    ZydisDecoder d; ZydisDecoderInit(&d, ZYDIS_MACHINE_MODE_LONG_64, ZYDIS_STACK_WIDTH_64);
-    size_t off = 0;
-    while (off < size) {
-        ZydisDecodedInstruction insn;
-        ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT];
-        if (!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&d, code + off, size - off, &insn, ops))) break;
-        for (ZyanU8 i = 0; i < insn.operand_count_visible; i++)
-            if (ops[i].type == ZYDIS_OPERAND_TYPE_MEMORY && ops[i].mem.base == ZYDIS_REGISTER_RIP)
-                fixups.push_back({off, (uint8_t)ops[i].mem.disp.offset, (uint8_t)(ops[i].mem.disp.size / 8), (uint64_t)ops[i].mem.disp.value});
-        off += insn.length;
-    }
-    return fixups;
-}
-
-void ApplyRipFixups(uint8_t* code, size_t size, uint64_t orig_base, uint64_t new_base, const std::vector<RipFixup>& fixups) {
-    ZydisDecoder d; ZydisDecoderInit(&d, ZYDIS_MACHINE_MODE_LONG_64, ZYDIS_STACK_WIDTH_64);
-    for (auto& f : fixups) {
-        ZydisDecodedInstruction insn;
-        ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT];
-        if (!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&d, code + f.insn_offset, size - f.insn_offset, &insn, ops))) continue;
-        uint64_t tgt = orig_base + f.insn_offset + insn.length + f.original_disp;
-        int64_t nd = (int64_t)tgt - (int64_t)(new_base + f.insn_offset + insn.length);
-        uint8_t* p = code + f.insn_offset + f.disp_offset;
-        if (f.disp_size == 4) { int32_t v = (int32_t)nd; memcpy(p, &v, 4); }
-        else if (f.disp_size == 1) { int8_t v = (int8_t)nd; memcpy(p, &v, 1); }
-    }
-}
 
 static int GetJccCond(const std::string& m) {
     if (m == "jo") return 0; if (m == "jno") return 1;
@@ -171,6 +139,148 @@ static void EmitMirrorStub(Assembler& a, uint64_t vcpu, Label& L_target,
     a.jmp(L_target);
 }
 
+// Handle RIP-relative memory instructions generically
+static void EmitRipRelHandler(Assembler& a, uint64_t vcpu, const DecodedInstr& last, uint64_t next_rip) {
+    (void)vcpu;
+    uint64_t target = last.addr + last.length + static_cast<uint64_t>(last.mem_disp);
+
+    if (last.mnemonic == "lea") {
+        a.mov(rax, target);
+        a.mov(qword_ptr(r15, last.reg_ids[0] * 8), rax);
+    } else if (last.op_types[0] == 1 && last.op_types[1] == 2) {
+        // reg = reg OP [rip+disp]
+        int dst = last.reg_ids[0];
+        a.mov(rdx, target);  // load target address into rdx
+        if (last.mnemonic == "mov") {
+            a.mov(rax, qword_ptr(rdx));
+        } else if (last.mnemonic == "add") {
+            a.mov(rax, qword_ptr(r15, dst * 8));
+            a.add(rax, qword_ptr(rdx));
+            a.pushfq(); a.pop(r8);
+        } else if (last.mnemonic == "sub") {
+            a.mov(rax, qword_ptr(r15, dst * 8));
+            a.sub(rax, qword_ptr(rdx));
+            a.pushfq(); a.pop(r8);
+        } else if (last.mnemonic == "cmp") {
+            a.mov(rax, qword_ptr(r15, dst * 8));
+            a.sub(rax, qword_ptr(rdx));
+            a.pushfq(); a.pop(r8);
+        } else if (last.mnemonic == "xor") {
+            a.mov(rax, qword_ptr(r15, dst * 8));
+            a.xor_(rax, qword_ptr(rdx));
+            a.pushfq(); a.pop(r8);
+        } else if (last.mnemonic == "and") {
+            a.mov(rax, qword_ptr(r15, dst * 8));
+            a.and_(rax, qword_ptr(rdx));
+            a.pushfq(); a.pop(r8);
+        } else if (last.mnemonic == "or") {
+            a.mov(rax, qword_ptr(r15, dst * 8));
+            a.or_(rax, qword_ptr(rdx));
+            a.pushfq(); a.pop(r8);
+        } else if (last.mnemonic == "test") {
+            a.mov(rax, qword_ptr(r15, dst * 8));
+            a.and_(rax, qword_ptr(rdx));
+            a.pushfq(); a.pop(r8);
+        } else if (last.mnemonic == "movsx" || last.mnemonic == "movsxd") {
+            a.movsxd(rax, qword_ptr(rdx));
+        } else if (last.mnemonic == "movzx") {
+            a.mov(rax, qword_ptr(rdx));
+            a.mov(eax, eax);
+        } else { return; }
+        a.mov(qword_ptr(r15, dst * 8), rax);
+        if (last.mnemonic != "mov" && last.mnemonic != "movsx" &&
+            last.mnemonic != "movsxd" && last.mnemonic != "movzx") {
+            a.mov(qword_ptr(r15, (int)kFlagsOffset), r8);
+        }
+    } else if (last.op_types[0] == 2 && last.op_types[1] == 1) {
+        int src = last.reg_ids[1];
+        a.mov(rdx, target);
+        if (last.mnemonic == "mov") {
+            a.mov(rax, qword_ptr(r15, src * 8));
+            a.mov(qword_ptr(rdx), rax);
+        } else {
+            a.mov(rax, qword_ptr(r15, src * 8));
+            if (last.mnemonic == "add") {
+                a.add(qword_ptr(rdx), rax);
+            } else if (last.mnemonic == "sub") {
+                a.sub(qword_ptr(rdx), rax);
+            } else if (last.mnemonic == "xor") {
+                a.xor_(qword_ptr(rdx), rax);
+            } else if (last.mnemonic == "and") {
+                a.and_(qword_ptr(rdx), rax);
+            } else if (last.mnemonic == "or") {
+                a.or_(qword_ptr(rdx), rax);
+            }
+            a.pushfq(); a.pop(r8);
+            a.mov(qword_ptr(r15, (int)kFlagsOffset), r8);
+        }
+    } else if (last.op_types[0] == 2 && last.op_types[1] == 4) {
+        a.mov(rdx, target);
+        if (last.mnemonic == "cmp") {
+            a.mov(rax, qword_ptr(rdx));
+            a.sub(rax, last.immediates[1]);
+            a.pushfq(); a.pop(r8);
+            a.mov(qword_ptr(r15, (int)kFlagsOffset), r8);
+        } else if (last.mnemonic == "mov") {
+            a.mov(rax, last.immediates[1]);
+            a.mov(qword_ptr(rdx), rax);
+        } else {
+            a.mov(rax, qword_ptr(rdx));
+            if (last.mnemonic == "add") a.add(rax, last.immediates[1]);
+            else if (last.mnemonic == "sub") a.sub(rax, last.immediates[1]);
+            else if (last.mnemonic == "xor") a.xor_(rax, last.immediates[1]);
+            else if (last.mnemonic == "and") a.and_(rax, last.immediates[1]);
+            else if (last.mnemonic == "or") a.or_(rax, last.immediates[1]);
+            a.mov(qword_ptr(rdx), rax);
+            a.pushfq(); a.pop(r8);
+            a.mov(qword_ptr(r15, (int)kFlagsOffset), r8);
+        }
+    } else if (last.op_types[0] == 2 && last.op_types[1] == 1) {
+        int src = last.reg_ids[1];
+        if (last.mnemonic == "mov") {
+            a.mov(rax, qword_ptr(r15, src * 8));
+            a.mov(qword_ptr(target), rax);
+        } else {
+            a.mov(rax, qword_ptr(r15, src * 8));
+            if (last.mnemonic == "add") {
+                a.add(qword_ptr(target), rax);
+            } else if (last.mnemonic == "sub") {
+                a.sub(qword_ptr(target), rax);
+            } else if (last.mnemonic == "xor") {
+                a.xor_(qword_ptr(target), rax);
+            } else if (last.mnemonic == "and") {
+                a.and_(qword_ptr(target), rax);
+            } else if (last.mnemonic == "or") {
+                a.or_(qword_ptr(target), rax);
+            }
+            a.pushfq(); a.pop(r8);
+            a.mov(qword_ptr(r15, (int)kFlagsOffset), r8);
+        }
+    } else if (last.op_types[0] == 2 && last.op_types[1] == 4) {
+        // op [rip+disp], imm  (cmp/add/sub/etc. with immediate)
+        if (last.mnemonic == "cmp") {
+            a.mov(rax, qword_ptr(target));
+            a.sub(rax, last.immediates[1]);
+            a.pushfq(); a.pop(r8);
+            a.mov(qword_ptr(r15, (int)kFlagsOffset), r8);
+        } else if (last.mnemonic == "mov") {
+            a.mov(rax, last.immediates[1]);
+            a.mov(qword_ptr(target), rax);
+        } else {
+            // Add/sub/xor/and/or with memory and immediate
+            a.mov(rax, qword_ptr(target));
+            if (last.mnemonic == "add") a.add(rax, last.immediates[1]);
+            else if (last.mnemonic == "sub") a.sub(rax, last.immediates[1]);
+            else if (last.mnemonic == "xor") a.xor_(rax, last.immediates[1]);
+            else if (last.mnemonic == "and") a.and_(rax, last.immediates[1]);
+            else if (last.mnemonic == "or") a.or_(rax, last.immediates[1]);
+            a.mov(qword_ptr(target), rax);
+            a.pushfq(); a.pop(r8);
+            a.mov(qword_ptr(r15, (int)kFlagsOffset), r8);
+        }
+    }
+}
+
 static void EmitExitTrampoline(Assembler& a, uint64_t vcpu,
                                 const DecodedInstr& last, uint64_t next_rip,
                                 const char* term_text, uint64_t term_rip) {
@@ -209,14 +319,7 @@ static void EmitExitTrampoline(Assembler& a, uint64_t vcpu,
         a.mov(rax, qword_ptr(iat_addr));
         a.mov(qword_ptr(r15, (int)kRipOffset), rax);
     } else if (rip_rel) {
-        uint64_t target = last.addr + last.length + static_cast<uint64_t>(last.mem_disp);
-        if (last.mnemonic == "lea") {
-            a.mov(rax, target);
-            a.mov(qword_ptr(r15, last.reg_ids[0] * 8), rax);
-        } else if (last.mnemonic == "mov" && last.op_types[0] == 1) {
-            a.mov(rax, qword_ptr(target));
-            a.mov(qword_ptr(r15, last.reg_ids[0] * 8), rax);
-        }
+        EmitRipRelHandler(a, vcpu, last, next_rip);
         a.mov(rax, next_rip);
         a.mov(qword_ptr(r15, (int)kRipOffset), rax);
     } else if (last.is_ret) {
@@ -275,14 +378,10 @@ PatchedBlock CreatePatchedBlock(
     a.bind(L_load); EmitLoadStub(a, vcpu, L_mirror);
     a.bind(L_mirror); EmitMirrorStub(a, vcpu, L_copied, block[0].addr, first_text, tracing);
 
-    std::vector<uint8_t> copied;
-    std::vector<RipFixup> fixups;
     uint64_t base_addr = block[0].addr;
 
+    a.bind(L_copied);
     if (tracing) {
-        // Per-instruction embed with trace stubs between (insn[0] traced by MirrorStub)
-        a.embed(&kMarker, 8);
-        a.bind(L_copied);
         for (size_t i = 0; i + 1 < block.size(); i++) {
             if (i > 0) {
                 const char* t = nullptr;
@@ -290,42 +389,22 @@ PatchedBlock CreatePatchedBlock(
                 if (!t) t = block[i].text.c_str();
                 EmitPerInsnTrace(a, vcpu, block[i].addr, t);
             }
-            // Embed this instruction
             size_t off = block[i].addr - base_addr;
             a.embed(raw_code + off, block[i].length);
         }
-        // Collect fixups on all non-terminator bytes for the search pass
-        if (code_bytes_len > 0) {
-            copied.resize(code_bytes_len);
-            size_t bo = 0;
-            for (size_t i = 0; i + 1 < block.size(); i++) {
-                size_t off = block[i].addr - base_addr;
-                memcpy(copied.data() + bo, raw_code + off, block[i].length);
-                bo += block[i].length;
-            }
-            fixups = CollectRipFixups(copied.data(), code_bytes_len, base_addr);
-        }
     } else {
-        if (code_bytes_len > 0) {
-            copied.resize(code_bytes_len);
-            size_t bo = 0;
-            for (size_t i = 0; i + 1 < block.size(); i++) {
-                size_t off = block[i].addr - base_addr;
-                memcpy(copied.data() + bo, raw_code + off, block[i].length);
-                bo += block[i].length;
-            }
-            fixups = CollectRipFixups(copied.data(), code_bytes_len, base_addr);
-            a.embed(&kMarker, 8);
+        std::vector<uint8_t> copied(code_bytes_len);
+        size_t bo = 0;
+        for (size_t i = 0; i + 1 < block.size(); i++) {
+            size_t off = block[i].addr - base_addr;
+            memcpy(copied.data() + bo, raw_code + off, block[i].length);
+            bo += block[i].length;
         }
-        a.bind(L_copied);
-        if (code_bytes_len > 0)
-            a.embed(copied.data(), (uint32_t)code_bytes_len);
-        else
-            a.nop();
+        a.embed(copied.data(), (uint32_t)code_bytes_len);
     }
     a.bind(L_exit);
     const char* term_text = nullptr;
-    if (code_bytes_len > 0) {  // only trace terminator for multi-insn blocks
+    if (code_bytes_len > 0) {
         term_text = (text_ptrs && block.size() > 0) ? text_ptrs[block.size() - 1] : nullptr;
         if (!term_text) term_text = last.text.c_str();
     }
@@ -334,18 +413,6 @@ PatchedBlock CreatePatchedBlock(
     void* fn = nullptr;
     Error err = rt->add(&fn, &code);
     if (static_cast<uint32_t>(err) != 0) return result;
-
-    if (!fixups.empty()) {
-        uint8_t* buf = static_cast<uint8_t*>(fn);
-        for (size_t off = 0; off < 2048 - 8; off++) {
-            if (memcmp(buf + off, &kMarker, 8) == 0) {
-                uint8_t* embed_loc = buf + off + 8;
-                ApplyRipFixups(embed_loc, code_bytes_len,
-                               base_addr, reinterpret_cast<uint64_t>(embed_loc), fixups);
-                break;
-            }
-        }
-    }
 
     result.exec_mem = fn; result.total_size = 0;
     return result;

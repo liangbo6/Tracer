@@ -7,7 +7,6 @@ add_library(vmtracer STATIC
     trace_formatter.cpp
     decoder.cpp
     jit_compiler.cpp
-    jit_common.cpp
     execution_engine.cpp
     smc_handler.cpp
     pe_loader.cpp
