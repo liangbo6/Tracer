@@ -140,8 +140,8 @@ static void EmitMirrorStub(Assembler& a, uint64_t vcpu, Label& L_target,
     a.jmp(L_target);
 }
 
-// Rewrite a RIP-relative instruction to use rdx-indirect addressing.
-// rdx is volatile, always available, no REX prefix needed for push/pop/mov/mem.
+// Rewrite a RIP-relative instruction to use indirect addressing via a scratch register.
+// Strategy: default scratch=rdx; if instruction touches rdx, fallback to rax; if both, then r11.
 static std::vector<uint8_t> RewriteRipRel(const uint8_t* raw, const DecodedInstr& di) {
     ZydisDecoder d; ZydisDecoderInit(&d, ZYDIS_MACHINE_MODE_LONG_64, ZYDIS_STACK_WIDTH_64);
     ZydisDecodedInstruction insn;
@@ -156,26 +156,74 @@ static std::vector<uint8_t> RewriteRipRel(const uint8_t* raw, const DecodedInstr
         }
     if (disp_off <= 0 || disp_size <= 0) return {};
 
-    int modrm_off = disp_off - 1;  // MODRM is 1 byte before the displacement value
+    int modrm_off = disp_off - 1;
     int value_bytes = disp_size;
     int after_disp = modrm_off + 1 + value_bytes;
     if (modrm_off < 0 || modrm_off >= (int)di.length) return {};
 
-    uint64_t abs_addr = di.addr + di.length + di.mem_disp;
-    uint8_t modrm = raw[modrm_off];
-    modrm = (modrm & 0xF8) | 2;   // clear r/m bits, set to 010 (rdx)
+    bool uses_rdx = false, uses_rax = false;
+    for (ZyanU8 i = 0; i < insn.operand_count_visible; i++) {
+        if (ops[i].type != ZYDIS_OPERAND_TYPE_REGISTER) continue;
+        ZydisRegister r = ops[i].reg.value;
+        if (r == ZYDIS_REGISTER_RDX || r == ZYDIS_REGISTER_EDX ||
+            r == ZYDIS_REGISTER_DX  || r == ZYDIS_REGISTER_DL || r == ZYDIS_REGISTER_DH) uses_rdx = true;
+        if (r == ZYDIS_REGISTER_RAX || r == ZYDIS_REGISTER_EAX ||
+            r == ZYDIS_REGISTER_AX  || r == ZYDIS_REGISTER_AL || r == ZYDIS_REGISTER_AH) uses_rax = true;
+    }
 
+    int scratch_rm;      // r/m field value: 0=rax, 2=rdx, 3=rbx/r11(REX.B)
+    uint8_t push_op;     // base push opcode (50+scratch_rm)
+    uint8_t mov_rex;     // REX for mov imm64
+    uint8_t mov_opc;     // opcode for mov (B8+scratch_rm)
+    uint8_t pop_op;      // base pop opcode (58+scratch_rm)
+    bool need_rex_b;     // true if scratch needs REX.B prefix byte
+    int push_len, pop_len;
+
+    if (!uses_rdx) {
+        scratch_rm = 2; push_op = 0x52; mov_rex = 0x48; mov_opc = 0xBA; pop_op = 0x5A;
+        need_rex_b = false; push_len = pop_len = 1;
+    } else if (!uses_rax) {
+        scratch_rm = 0; push_op = 0x50; mov_rex = 0x48; mov_opc = 0xB8; pop_op = 0x58;
+        need_rex_b = false; push_len = pop_len = 1;
+    } else {
+        scratch_rm = 3; push_op = 0x53; mov_rex = 0x49; mov_opc = 0xBB; pop_op = 0x5B;
+        need_rex_b = true; push_len = pop_len = 2;
+    }
+
+    int prefix_len = (modrm_off > 0 && (raw[0] & 0xF0) == 0x40) ? 1 : 0;
+    int prefix_extra = (need_rex_b && !prefix_len) ? 1 : 0;
     int tail_len = (int)di.length - after_disp;
 
-    std::vector<uint8_t> ret(1 + 10 + di.length - value_bytes + 1);
+    // total = push + mov_imm64(10) + prefixes+opcode + extra_REX? + MODRM + tail + pop
+    size_t total = (size_t)push_len + 10 + modrm_off + prefix_extra + 1 + (size_t)tail_len + pop_len;
+    uint64_t abs_addr = di.addr + di.length + di.mem_disp;
+    std::vector<uint8_t> ret(total);
     int pos = 0;
-    ret[pos++] = 0x52;                               // push rdx
-    ret[pos++] = 0x48; ret[pos++] = 0xBA;             // mov rdx, imm64
+
+    if (push_len == 2) ret[pos++] = 0x41;
+    ret[pos++] = push_op;
+
+    ret[pos++] = mov_rex;
+    ret[pos++] = mov_opc;
     memcpy(&ret[pos], &abs_addr, 8); pos += 8;
-    memcpy(&ret[pos], raw, modrm_off); pos += modrm_off; // prefixes (inc. REX) + opcode
-    ret[pos++] = modrm;                                // patched MODRM (r/m → rdx)
+
+    if (prefix_len == 0 && need_rex_b) {
+        ret[pos++] = 0x41;
+        memcpy(&ret[pos], raw, modrm_off); pos += modrm_off;
+    } else if (prefix_len == 1 && need_rex_b) {
+        ret[pos++] = raw[0] | 0x01;
+        memcpy(&ret[pos], raw + 1, modrm_off - 1); pos += modrm_off - 1;
+    } else {
+        memcpy(&ret[pos], raw, modrm_off); pos += modrm_off;
+    }
+
+    uint8_t modrm = (raw[modrm_off] & 0xF8) | (uint8_t)scratch_rm;
+    ret[pos++] = modrm;
+
     if (tail_len > 0) { memcpy(&ret[pos], raw + after_disp, tail_len); pos += tail_len; }
-    ret[pos++] = 0x5A;                               // pop rdx
+
+    if (pop_len == 2) ret[pos++] = 0x41;
+    ret[pos++] = pop_op;
     return ret;
 }
 
