@@ -247,8 +247,8 @@ bool DecodeBasicBlock(const uint8_t* code, size_t code_size, uint64_t address,
         block.push_back(di);
         offset += instr.length;
 
-        // Stop at control transfer OR RIP-relative — this is a basic block boundary
-        if (di.is_branch || di.is_call || di.is_ret || di.mem_is_rip_relative) {
+        // Stop at control transfer — this is a basic block boundary
+        if (di.is_branch || di.is_call || di.is_ret) {
             break;
         }
     }

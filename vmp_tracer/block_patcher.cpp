@@ -4,6 +4,7 @@
 #include "trace_callback.h"
 #include <asmjit/core.h>
 #include <asmjit/x86.h>
+#include <Zydis/Zydis.h>
 #include <cstring>
 #include <cstdio>
 #include <windows.h>
@@ -139,146 +140,43 @@ static void EmitMirrorStub(Assembler& a, uint64_t vcpu, Label& L_target,
     a.jmp(L_target);
 }
 
-// Handle RIP-relative memory instructions generically
-static void EmitRipRelHandler(Assembler& a, uint64_t vcpu, const DecodedInstr& last, uint64_t next_rip) {
-    (void)vcpu;
-    uint64_t target = last.addr + last.length + static_cast<uint64_t>(last.mem_disp);
+// Rewrite a RIP-relative instruction to use rdx-indirect addressing.
+// rdx is volatile, always available, no REX prefix needed for push/pop/mov/mem.
+static std::vector<uint8_t> RewriteRipRel(const uint8_t* raw, const DecodedInstr& di) {
+    ZydisDecoder d; ZydisDecoderInit(&d, ZYDIS_MACHINE_MODE_LONG_64, ZYDIS_STACK_WIDTH_64);
+    ZydisDecodedInstruction insn;
+    ZydisDecodedOperand ops[ZYDIS_MAX_OPERAND_COUNT];
+    if (!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&d, raw, di.length, &insn, ops)))
+        return {};
 
-    if (last.mnemonic == "lea") {
-        a.mov(rax, target);
-        a.mov(qword_ptr(r15, last.reg_ids[0] * 8), rax);
-    } else if (last.op_types[0] == 1 && last.op_types[1] == 2) {
-        // reg = reg OP [rip+disp]
-        int dst = last.reg_ids[0];
-        a.mov(rdx, target);  // load target address into rdx
-        if (last.mnemonic == "mov") {
-            a.mov(rax, qword_ptr(rdx));
-        } else if (last.mnemonic == "add") {
-            a.mov(rax, qword_ptr(r15, dst * 8));
-            a.add(rax, qword_ptr(rdx));
-            a.pushfq(); a.pop(r8);
-        } else if (last.mnemonic == "sub") {
-            a.mov(rax, qword_ptr(r15, dst * 8));
-            a.sub(rax, qword_ptr(rdx));
-            a.pushfq(); a.pop(r8);
-        } else if (last.mnemonic == "cmp") {
-            a.mov(rax, qword_ptr(r15, dst * 8));
-            a.sub(rax, qword_ptr(rdx));
-            a.pushfq(); a.pop(r8);
-        } else if (last.mnemonic == "xor") {
-            a.mov(rax, qword_ptr(r15, dst * 8));
-            a.xor_(rax, qword_ptr(rdx));
-            a.pushfq(); a.pop(r8);
-        } else if (last.mnemonic == "and") {
-            a.mov(rax, qword_ptr(r15, dst * 8));
-            a.and_(rax, qword_ptr(rdx));
-            a.pushfq(); a.pop(r8);
-        } else if (last.mnemonic == "or") {
-            a.mov(rax, qword_ptr(r15, dst * 8));
-            a.or_(rax, qword_ptr(rdx));
-            a.pushfq(); a.pop(r8);
-        } else if (last.mnemonic == "test") {
-            a.mov(rax, qword_ptr(r15, dst * 8));
-            a.and_(rax, qword_ptr(rdx));
-            a.pushfq(); a.pop(r8);
-        } else if (last.mnemonic == "movsx" || last.mnemonic == "movsxd") {
-            a.movsxd(rax, qword_ptr(rdx));
-        } else if (last.mnemonic == "movzx") {
-            a.mov(rax, qword_ptr(rdx));
-            a.mov(eax, eax);
-        } else { return; }
-        a.mov(qword_ptr(r15, dst * 8), rax);
-        if (last.mnemonic != "mov" && last.mnemonic != "movsx" &&
-            last.mnemonic != "movsxd" && last.mnemonic != "movzx") {
-            a.mov(qword_ptr(r15, (int)kFlagsOffset), r8);
+    int disp_off = -1, disp_size = 0;
+    for (ZyanU8 i = 0; i < insn.operand_count_visible; i++)
+        if (ops[i].type == ZYDIS_OPERAND_TYPE_MEMORY && ops[i].mem.base == ZYDIS_REGISTER_RIP) {
+            disp_off = (int)ops[i].mem.disp.offset; disp_size = (int)(ops[i].mem.disp.size / 8); break;
         }
-    } else if (last.op_types[0] == 2 && last.op_types[1] == 1) {
-        int src = last.reg_ids[1];
-        a.mov(rdx, target);
-        if (last.mnemonic == "mov") {
-            a.mov(rax, qword_ptr(r15, src * 8));
-            a.mov(qword_ptr(rdx), rax);
-        } else {
-            a.mov(rax, qword_ptr(r15, src * 8));
-            if (last.mnemonic == "add") {
-                a.add(qword_ptr(rdx), rax);
-            } else if (last.mnemonic == "sub") {
-                a.sub(qword_ptr(rdx), rax);
-            } else if (last.mnemonic == "xor") {
-                a.xor_(qword_ptr(rdx), rax);
-            } else if (last.mnemonic == "and") {
-                a.and_(qword_ptr(rdx), rax);
-            } else if (last.mnemonic == "or") {
-                a.or_(qword_ptr(rdx), rax);
-            }
-            a.pushfq(); a.pop(r8);
-            a.mov(qword_ptr(r15, (int)kFlagsOffset), r8);
-        }
-    } else if (last.op_types[0] == 2 && last.op_types[1] == 4) {
-        a.mov(rdx, target);
-        if (last.mnemonic == "cmp") {
-            a.mov(rax, qword_ptr(rdx));
-            a.sub(rax, last.immediates[1]);
-            a.pushfq(); a.pop(r8);
-            a.mov(qword_ptr(r15, (int)kFlagsOffset), r8);
-        } else if (last.mnemonic == "mov") {
-            a.mov(rax, last.immediates[1]);
-            a.mov(qword_ptr(rdx), rax);
-        } else {
-            a.mov(rax, qword_ptr(rdx));
-            if (last.mnemonic == "add") a.add(rax, last.immediates[1]);
-            else if (last.mnemonic == "sub") a.sub(rax, last.immediates[1]);
-            else if (last.mnemonic == "xor") a.xor_(rax, last.immediates[1]);
-            else if (last.mnemonic == "and") a.and_(rax, last.immediates[1]);
-            else if (last.mnemonic == "or") a.or_(rax, last.immediates[1]);
-            a.mov(qword_ptr(rdx), rax);
-            a.pushfq(); a.pop(r8);
-            a.mov(qword_ptr(r15, (int)kFlagsOffset), r8);
-        }
-    } else if (last.op_types[0] == 2 && last.op_types[1] == 1) {
-        int src = last.reg_ids[1];
-        if (last.mnemonic == "mov") {
-            a.mov(rax, qword_ptr(r15, src * 8));
-            a.mov(qword_ptr(target), rax);
-        } else {
-            a.mov(rax, qword_ptr(r15, src * 8));
-            if (last.mnemonic == "add") {
-                a.add(qword_ptr(target), rax);
-            } else if (last.mnemonic == "sub") {
-                a.sub(qword_ptr(target), rax);
-            } else if (last.mnemonic == "xor") {
-                a.xor_(qword_ptr(target), rax);
-            } else if (last.mnemonic == "and") {
-                a.and_(qword_ptr(target), rax);
-            } else if (last.mnemonic == "or") {
-                a.or_(qword_ptr(target), rax);
-            }
-            a.pushfq(); a.pop(r8);
-            a.mov(qword_ptr(r15, (int)kFlagsOffset), r8);
-        }
-    } else if (last.op_types[0] == 2 && last.op_types[1] == 4) {
-        // op [rip+disp], imm  (cmp/add/sub/etc. with immediate)
-        if (last.mnemonic == "cmp") {
-            a.mov(rax, qword_ptr(target));
-            a.sub(rax, last.immediates[1]);
-            a.pushfq(); a.pop(r8);
-            a.mov(qword_ptr(r15, (int)kFlagsOffset), r8);
-        } else if (last.mnemonic == "mov") {
-            a.mov(rax, last.immediates[1]);
-            a.mov(qword_ptr(target), rax);
-        } else {
-            // Add/sub/xor/and/or with memory and immediate
-            a.mov(rax, qword_ptr(target));
-            if (last.mnemonic == "add") a.add(rax, last.immediates[1]);
-            else if (last.mnemonic == "sub") a.sub(rax, last.immediates[1]);
-            else if (last.mnemonic == "xor") a.xor_(rax, last.immediates[1]);
-            else if (last.mnemonic == "and") a.and_(rax, last.immediates[1]);
-            else if (last.mnemonic == "or") a.or_(rax, last.immediates[1]);
-            a.mov(qword_ptr(target), rax);
-            a.pushfq(); a.pop(r8);
-            a.mov(qword_ptr(r15, (int)kFlagsOffset), r8);
-        }
-    }
+    if (disp_off <= 0 || disp_size <= 0) return {};
+
+    int modrm_off = disp_off - 1;  // MODRM is 1 byte before the displacement value
+    int value_bytes = disp_size;
+    int after_disp = modrm_off + 1 + value_bytes;
+    if (modrm_off < 0 || modrm_off >= (int)di.length) return {};
+
+    uint64_t abs_addr = di.addr + di.length + di.mem_disp;
+    uint8_t modrm = raw[modrm_off];
+    modrm = (modrm & 0xF8) | 2;   // clear r/m bits, set to 010 (rdx)
+
+    int tail_len = (int)di.length - after_disp;
+
+    std::vector<uint8_t> ret(1 + 10 + di.length - value_bytes + 1);
+    int pos = 0;
+    ret[pos++] = 0x52;                               // push rdx
+    ret[pos++] = 0x48; ret[pos++] = 0xBA;             // mov rdx, imm64
+    memcpy(&ret[pos], &abs_addr, 8); pos += 8;
+    memcpy(&ret[pos], raw, modrm_off); pos += modrm_off; // prefixes (inc. REX) + opcode
+    ret[pos++] = modrm;                                // patched MODRM (r/m → rdx)
+    if (tail_len > 0) { memcpy(&ret[pos], raw + after_disp, tail_len); pos += tail_len; }
+    ret[pos++] = 0x5A;                               // pop rdx
+    return ret;
 }
 
 static void EmitExitTrampoline(Assembler& a, uint64_t vcpu,
@@ -317,10 +215,6 @@ static void EmitExitTrampoline(Assembler& a, uint64_t vcpu,
     } else if (rip_rel && last.mnemonic == "jmp") {
         uint64_t iat_addr = last.addr + last.length + static_cast<uint64_t>(last.mem_disp);
         a.mov(rax, qword_ptr(iat_addr));
-        a.mov(qword_ptr(r15, (int)kRipOffset), rax);
-    } else if (rip_rel) {
-        EmitRipRelHandler(a, vcpu, last, next_rip);
-        a.mov(rax, next_rip);
         a.mov(qword_ptr(r15, (int)kRipOffset), rax);
     } else if (last.is_ret) {
         a.mov(rax, qword_ptr(r15, 4*8)); a.mov(rcx, qword_ptr(rax));
@@ -390,17 +284,25 @@ PatchedBlock CreatePatchedBlock(
                 EmitPerInsnTrace(a, vcpu, block[i].addr, t);
             }
             size_t off = block[i].addr - base_addr;
-            a.embed(raw_code + off, block[i].length);
+            if (block[i].mem_is_rip_relative) {
+                auto rw = RewriteRipRel(raw_code + off, block[i]);
+                a.embed(rw.empty() ? raw_code + off : rw.data(),
+                        rw.empty() ? block[i].length : (uint32_t)rw.size());
+            } else {
+                a.embed(raw_code + off, block[i].length);
+            }
         }
     } else {
-        std::vector<uint8_t> copied(code_bytes_len);
-        size_t bo = 0;
         for (size_t i = 0; i + 1 < block.size(); i++) {
             size_t off = block[i].addr - base_addr;
-            memcpy(copied.data() + bo, raw_code + off, block[i].length);
-            bo += block[i].length;
+            if (block[i].mem_is_rip_relative) {
+                auto rw = RewriteRipRel(raw_code + off, block[i]);
+                a.embed(rw.empty() ? raw_code + off : rw.data(),
+                        rw.empty() ? block[i].length : (uint32_t)rw.size());
+            } else {
+                a.embed(raw_code + off, block[i].length);
+            }
         }
-        a.embed(copied.data(), (uint32_t)code_bytes_len);
     }
     a.bind(L_exit);
     const char* term_text = nullptr;
