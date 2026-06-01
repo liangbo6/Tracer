@@ -286,8 +286,8 @@ PatchedBlock CreatePatchedBlock(
         for (size_t i = 0; i + 1 < block.size(); i++) {
             if (i > 0) {
                 const char* t = nullptr;
-                if (text_ptrs) t = text_ptrs[i - 1];
-                if (!t) t = block[i - 1].text.c_str();
+                if (text_ptrs) t = text_ptrs[i];
+                if (!t) t = block[i].text.c_str();
                 EmitPerInsnTrace(a, vcpu, block[i].addr, t);
             }
             // Embed this instruction
