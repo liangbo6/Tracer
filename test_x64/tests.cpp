@@ -297,7 +297,7 @@ int RunTraceCLI(const char* pe_path, uint64_t entry_rva, uint64_t trace_after, c
     }
     DestroyTraceBuffer();
     VirtualCPU_Cleanup(&cpu);
-    printf("Trace %s (RAX = 0x%llx, %zu JIT blocks, %.2f s)\n",
+    printf("Trace %s (exit: %llu, %zu JIT blocks, %.2f s)\n",
            ok ? "complete" : "incomplete",
            (unsigned long long)cpu.regs[VCPU_RAX],
            engine.GetCompiledCount(), sec);

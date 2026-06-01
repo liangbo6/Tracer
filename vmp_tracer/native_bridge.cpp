@@ -29,9 +29,39 @@
 #include "virtual_cpu.h"
 #include <asmjit/core.h>
 #include <asmjit/x86.h>
+#include <windows.h>
+#include <cstdio>
 
 using namespace asmjit;
 using namespace asmjit::x86;
+
+static uint64_t g_exit_funcs[8];
+static int     g_exit_count = 0;
+static bool    g_exit_resolved = false;
+
+static void ResolveExitFuncsOnce() {
+    if (g_exit_resolved) return;
+    g_exit_resolved = true;
+    auto add = [](const char* dll, const char* name) {
+        HMODULE m = GetModuleHandleA(dll);
+        if (!m) return;
+        FARPROC p = GetProcAddress(m, name);
+        if (p && g_exit_count < 8)
+            g_exit_funcs[g_exit_count++] = (uint64_t)(intptr_t)p;
+    };
+    add("kernel32.dll", "ExitProcess");
+    add("kernel32.dll", "TerminateProcess");
+    add("ntdll.dll",    "RtlExitUserThread");
+    add("ucrtbase.dll", "exit");
+    add("msvcrt.dll",   "exit");
+}
+
+static bool IsExitFunc(uint64_t addr) {
+    ResolveExitFuncsOnce();
+    for (int i = 0; i < g_exit_count; i++)
+        if (g_exit_funcs[i] == addr) return true;
+    return false;
+}
 
 NativeBridge::NativeBridge()
     : rt_(new JitRuntime()), code_base_(0), code_end_(0) {}
@@ -57,6 +87,22 @@ NativeBridge::NativeCallFunc NativeBridge::GetOrCreateTrampoline(uint64_t target
     static constexpr int kFlagsOff = (int)offsetof(VirtualCPU, flags);
 
     auto* rt = static_cast<JitRuntime*>(rt_);
+
+    if (IsExitFunc(target)) {
+        CodeHolder code;
+        code.init(rt->environment());
+        x86::Assembler a(&code);
+        a.mov(rax, qword_ptr(rcx, (int)VCPU_RCX * 8));
+        a.mov(qword_ptr(rcx, (int)VCPU_RAX * 8), rax);
+        a.mov(qword_ptr(rcx, kRipOff), 0);
+        a.ret();
+        NativeCallFunc func;
+        asmjit::Error err = rt->add(&func, &code);
+        if (static_cast<uint32_t>(err) != 0) return nullptr;
+        trampolines_[target] = func;
+        return func;
+    }
+
     CodeHolder code;
     code.init(rt->environment());
     x86::Assembler a(&code);
@@ -156,8 +202,13 @@ NativeBridge::NativeCallFunc NativeBridge::GetOrCreateTrampoline(uint64_t target
 }
 
 bool NativeBridge::HandleCall(VirtualCPU* cpu, uint64_t target_va) {
-    // Only handle addresses outside our code range (imported DLLs)
     if (IsInCodeRange(target_va)) return false;
+
+    if (IsExitFunc(target_va)) {
+        printf("[Tracer] intercepted exit function at 0x%llx, exit code: %llu\n",
+               (unsigned long long)target_va,
+               (unsigned long long)cpu->regs[VCPU_RCX]);
+    }
 
     NativeCallFunc trampoline = GetOrCreateTrampoline(target_va);
     if (!trampoline) return false;
