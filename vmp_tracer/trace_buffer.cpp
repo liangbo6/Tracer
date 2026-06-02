@@ -12,7 +12,7 @@ static const int kRegIndices[] = {
 };
 
 TraceRingBuffer::TraceRingBuffer(size_t batch_size)
-    : batch_size_(batch_size), write_pos_(0), output_fn_(nullptr), output_file_(nullptr) {
+    : batch_size_(batch_size), write_pos_(0), output_fn_(nullptr), output_file_(stdout) {
     slots_ = new Slot[batch_size_];
 }
 
