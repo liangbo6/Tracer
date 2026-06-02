@@ -238,7 +238,9 @@ int RunAllTests() {
     *(uint64_t*)(rsp + 0x40) = 0;                    // ByteOffset = NULL
     *(uint64_t*)(rsp + 0x48) = 0;                    // Key = NULL
     jit_cpu.regs[VCPU_RSP] = rsp;
-    jit_cpu.regs[VCPU_RAX] = 8;                      // NtWriteFile
+    HMODULE ntdll = GetModuleHandleA("ntdll.dll");
+    uint8_t* stub = (uint8_t*)GetProcAddress(ntdll, "NtWriteFile");
+    jit_cpu.regs[VCPU_RAX] = *(uint32_t*)(stub + 4); // dynamic syscall number
     jit_cpu.regs[VCPU_RCX] = (uint64_t)GetStdHandle(STD_OUTPUT_HANDLE);
     jit_cpu.regs[VCPU_RDX] = 0;
     jit_cpu.regs[VCPU_R8]  = 0;
@@ -250,9 +252,10 @@ int RunAllTests() {
     uint64_t n17 = 0x80000ULL + 2;                    // addr after syscall
     if (f17) {
         JitRun(f17);
-        printf("SYSCALL: rip=0x%llx (exp 0x%llx): %s\n",
-               jit_cpu.rip, n17,
-               jit_cpu.rip == n17 ? "PASS" : "FAIL");
+        LONG status = (LONG)(int32_t)jit_cpu.regs[VCPU_RAX];
+        printf("SYSCALL: rip=0x%llx (exp 0x%llx) status=0x%08X: %s\n",
+               jit_cpu.rip, n17, status,
+               (jit_cpu.rip == n17 && status == 0) ? "PASS" : "FAIL");
     }
     VirtualCPU_Cleanup(&jit_cpu);
 
@@ -286,7 +289,7 @@ int RunAllTests() {
     VirtualCPU_Cleanup(&exec_cpu);
 
     printf("\n=== Phase 8: PE Loader + Trace ===\n");
-    int ret = RunTraceCLI("test_x64/hello_world_64.exe", 0x1070, 0, nullptr);
+    int ret = RunTraceCLI("test/hello_world_64.exe", 0x1070, 0, nullptr);
     printf("PE trace: %s\n", ret == 0 ? "PASS" : "FAIL");
     if (ret != 0) return 1;
 

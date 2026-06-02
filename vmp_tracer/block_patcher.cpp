@@ -318,9 +318,7 @@ static void EmitExitTrampoline(Assembler& a, uint64_t vcpu,
         a.mov(r9,  qword_ptr(r15, (int)VCPU_R9  * 8));
         a.mov(rsp, qword_ptr(r15, (int)VCPU_RSP * 8));         // switch to sim RSP for stack args
         a.and_(rsp, -16);
-        a.sub(rsp, 0x28);
         a.syscall();
-        a.add(rsp, 0x28);
         a.mov(qword_ptr(r15, (int)VCPU_RSP * 8), rsp);         // save sim RSP
         a.mov(rsp, qword_ptr(r15, (int)kSavedRspOff));         // restore real RSP
         a.mov(qword_ptr(r15, (int)VCPU_RAX * 8), rax);
