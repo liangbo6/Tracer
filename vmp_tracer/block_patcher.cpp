@@ -310,6 +310,19 @@ static void EmitExitTrampoline(Assembler& a, uint64_t vcpu,
         else if (last.op_types[0]==1 && last.reg_ids[0]>=0) a.mov(rax, qword_ptr(r15, last.reg_ids[0]*8));
         else a.mov(rax, 0);
         a.mov(qword_ptr(r15, (int)kRipOffset), rax);
+    } else if (last.category == ZYDIS_CATEGORY_SYSCALL) {
+        a.mov(eax, dword_ptr(r15, (int)VCPU_RAX * 8));
+        a.mov(r10, qword_ptr(r15, (int)VCPU_RCX * 8));
+        a.mov(rdx, qword_ptr(r15, (int)VCPU_RDX * 8));
+        a.mov(r8,  qword_ptr(r15, (int)VCPU_R8  * 8));
+        a.mov(r9,  qword_ptr(r15, (int)VCPU_R9  * 8));
+        a.and_(rsp, -16);
+        a.sub(rsp, 0x28);
+        a.syscall();
+        a.add(rsp, 0x28);
+        a.mov(qword_ptr(r15, (int)VCPU_RAX * 8), rax);
+        a.mov(rax, next_rip);
+        a.mov(qword_ptr(r15, (int)kRipOffset), rax);
     } else {
         int cc = GetJccCond(last.mnemonic);
         if (cc >= 0 && last.branch_target != 0) {
