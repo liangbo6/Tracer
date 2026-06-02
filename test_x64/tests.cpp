@@ -1,3 +1,5 @@
+#define NOMINMAX
+#include <windows.h>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -221,6 +223,37 @@ int RunAllTests() {
     DecodeBasicBlock(t16, sizeof(t16), 0x70000ULL, b16);
     void* f16 = JitCompile(jit, b16, b16.back().addr + b16.back().length, jit_cpu, t16);
     if (f16) { JitRun(f16); printf("mul rcx (5*3): RAX=%llu RDX=%llu (exp 15,0): %s\n", jit_cpu.regs[VCPU_RAX], jit_cpu.regs[VCPU_RDX], jit_cpu.regs[VCPU_RAX] == 15 && jit_cpu.regs[VCPU_RDX] == 0 ? "PASS" : "FAIL"); }
+    VirtualCPU_Cleanup(&jit_cpu);
+
+    // Test 17: SYSCALL NtWriteFile — verify syscall prints to stdout
+    VirtualCPU_Init(&jit_cpu, 8192);
+    uint64_t stack = jit_cpu.regs[VCPU_RSP];
+    uint64_t rsp = (stack - 0x100) & ~0xFULL;  // aligned sim RSP
+    const char* msg = "SYSCALL OK\n";
+    memcpy((void*)(rsp + 0x58), msg, 11);
+    memset((void*)(rsp + 0x50), 0, 8);               // IO_STATUS_BLOCK
+    *(uint64_t*)(rsp + 0x28) = rsp + 0x50;           // IoStatusBlock ptr
+    *(uint64_t*)(rsp + 0x30) = rsp + 0x58;           // Buffer = msg
+    *(uint64_t*)(rsp + 0x38) = 10;                   // Length
+    *(uint64_t*)(rsp + 0x40) = 0;                    // ByteOffset = NULL
+    *(uint64_t*)(rsp + 0x48) = 0;                    // Key = NULL
+    jit_cpu.regs[VCPU_RSP] = rsp;
+    jit_cpu.regs[VCPU_RAX] = 8;                      // NtWriteFile
+    jit_cpu.regs[VCPU_RCX] = (uint64_t)GetStdHandle(STD_OUTPUT_HANDLE);
+    jit_cpu.regs[VCPU_RDX] = 0;
+    jit_cpu.regs[VCPU_R8]  = 0;
+    jit_cpu.regs[VCPU_R9]  = 0;
+    const uint8_t t17[] = { 0x0F, 0x05, 0xCC };      // syscall; int3
+    std::vector<DecodedInstr> b17;
+    DecodeBasicBlock(t17, sizeof(t17), 0x80000ULL, b17);
+    void* f17 = JitCompile(jit, b17, b17.back().addr + b17.back().length, jit_cpu, t17);
+    uint64_t n17 = 0x80000ULL + 2;                    // addr after syscall
+    if (f17) {
+        JitRun(f17);
+        printf("SYSCALL: rip=0x%llx (exp 0x%llx): %s\n",
+               jit_cpu.rip, n17,
+               jit_cpu.rip == n17 ? "PASS" : "FAIL");
+    }
     VirtualCPU_Cleanup(&jit_cpu);
 
     printf("RIP-relative write/add: manually verified with PE trace\n");
