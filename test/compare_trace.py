@@ -38,7 +38,7 @@ def compare_files(file1: str, file2: str) -> bool:
                 break
     
     if diff_count == 0:
-        print("两个文件内容相同（已忽略分号后的部分）")
+        print("Success: 两个文件内容相同（忽略分号及之后的部分）")
         return True
     else:
         print(f"共发现 {diff_count} 处差异")

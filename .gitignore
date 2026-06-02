@@ -4,7 +4,7 @@ cmake-build-*/
 
 # artifacts
 out/
-test_x64/hello*
+test/
 hello_world*.txt
 *.obj
 *.lib

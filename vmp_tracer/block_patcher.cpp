@@ -16,6 +16,7 @@ static constexpr size_t kRipOffset   = offsetof(VirtualCPU, rip);
 static constexpr size_t kFlagsOffset = offsetof(VirtualCPU, flags);
 static constexpr size_t kSavedRspOff = offsetof(VirtualCPU, saved_real_rsp);
 static constexpr size_t kTraceRspOff = offsetof(VirtualCPU, trace_temp_rsp);
+static constexpr size_t kXmmOff      = offsetof(VirtualCPU, xmm);
 
 static int GetJccCond(const std::string& m) {
     if (m == "jo") return 0; if (m == "jno") return 1;
@@ -62,9 +63,17 @@ static void EmitPerInsnTrace(Assembler& a, uint64_t vcpu, uint64_t rip, const ch
     a.mov(rsp, qword_ptr(r15, (int)kSavedRspOff));
     a.mov(rcx, vcpu);
     a.mov(rdx, reinterpret_cast<uint64_t>(text));
+    a.sub(rsp, 96);
+    a.movups(oword_ptr(rsp, 0*16), xmm0); a.movups(oword_ptr(rsp, 1*16), xmm1);
+    a.movups(oword_ptr(rsp, 2*16), xmm2); a.movups(oword_ptr(rsp, 3*16), xmm3);
+    a.movups(oword_ptr(rsp, 4*16), xmm4); a.movups(oword_ptr(rsp, 5*16), xmm5);
     a.sub(rsp, 0x28);
     a.call(reinterpret_cast<uint64_t>(&TraceAfterBlock));
     a.add(rsp, 0x28);
+    a.movups(xmm0, oword_ptr(rsp, 0*16)); a.movups(xmm1, oword_ptr(rsp, 1*16));
+    a.movups(xmm2, oword_ptr(rsp, 2*16)); a.movups(xmm3, oword_ptr(rsp, 3*16));
+    a.movups(xmm4, oword_ptr(rsp, 4*16)); a.movups(xmm5, oword_ptr(rsp, 5*16));
+    a.add(rsp, 96);
     a.mov(r15, vcpu);
     a.mov(rsp, qword_ptr(r15, (int)kTraceRspOff));
     a.push(qword_ptr(r15, (int)kFlagsOffset)); a.popfq();
@@ -98,6 +107,12 @@ static void EmitLoadStub(Assembler& a, uint64_t vcpu, Label& L_next) {
     a.mov(r9,  qword_ptr(r15, (int)VCPU_R9 * 8));
     a.mov(r10, qword_ptr(r15, (int)VCPU_R10 * 8));
     a.mov(r11, qword_ptr(r15, (int)VCPU_R11 * 8));
+    a.movups(xmm0, oword_ptr(r15, (int)kXmmOff + 0*16));   // restore volatile XMM from VCPU
+    a.movups(xmm1, oword_ptr(r15, (int)kXmmOff + 1*16));
+    a.movups(xmm2, oword_ptr(r15, (int)kXmmOff + 2*16));
+    a.movups(xmm3, oword_ptr(r15, (int)kXmmOff + 3*16));
+    a.movups(xmm4, oword_ptr(r15, (int)kXmmOff + 4*16));
+    a.movups(xmm5, oword_ptr(r15, (int)kXmmOff + 5*16));
     a.push(qword_ptr(r15, (int)kFlagsOffset)); a.popfq();
     a.mov(r15, qword_ptr(r15, (int)VCPU_R15 * 8));
     a.jmp(L_next);
@@ -122,9 +137,17 @@ static void EmitMirrorStub(Assembler& a, uint64_t vcpu, Label& L_target,
     a.mov(rsp, qword_ptr(r15, (int)kSavedRspOff));  // switch to real RSP
     a.mov(rcx, vcpu);
     a.mov(rdx, reinterpret_cast<uint64_t>(text));
+    a.sub(rsp, 96);
+    a.movups(oword_ptr(rsp, 0*16), xmm0); a.movups(oword_ptr(rsp, 1*16), xmm1);
+    a.movups(oword_ptr(rsp, 2*16), xmm2); a.movups(oword_ptr(rsp, 3*16), xmm3);
+    a.movups(oword_ptr(rsp, 4*16), xmm4); a.movups(oword_ptr(rsp, 5*16), xmm5);
     a.sub(rsp, 0x28);
     a.call(reinterpret_cast<uint64_t>(&TraceAfterBlock));
     a.add(rsp, 0x28);
+    a.movups(xmm0, oword_ptr(rsp, 0*16)); a.movups(xmm1, oword_ptr(rsp, 1*16));
+    a.movups(xmm2, oword_ptr(rsp, 2*16)); a.movups(xmm3, oword_ptr(rsp, 3*16));
+    a.movups(xmm4, oword_ptr(rsp, 4*16)); a.movups(xmm5, oword_ptr(rsp, 5*16));
+    a.add(rsp, 96);
     a.mov(rsp, r12);  // restore sim RSP, r12 reloaded from VCPU below
     a.mov(r15, vcpu);
     a.push(qword_ptr(r15, (int)kFlagsOffset)); a.popfq();
@@ -241,6 +264,12 @@ static void EmitExitTrampoline(Assembler& a, uint64_t vcpu,
     a.mov(qword_ptr(r15, (int)VCPU_R13 * 8), r13); a.mov(qword_ptr(r15, (int)VCPU_R14 * 8), r14);
     a.pop(rax); a.mov(qword_ptr(r15, (int)VCPU_R15 * 8), rax);
     a.pushfq(); a.pop(rax); a.mov(qword_ptr(r15, (int)kFlagsOffset), rax);
+    a.movups(oword_ptr(r15, (int)kXmmOff + 0*16), xmm0);
+    a.movups(oword_ptr(r15, (int)kXmmOff + 1*16), xmm1);
+    a.movups(oword_ptr(r15, (int)kXmmOff + 2*16), xmm2);
+    a.movups(oword_ptr(r15, (int)kXmmOff + 3*16), xmm3);
+    a.movups(oword_ptr(r15, (int)kXmmOff + 4*16), xmm4);
+    a.movups(oword_ptr(r15, (int)kXmmOff + 5*16), xmm5);
     a.mov(rsp, qword_ptr(r15, (int)kSavedRspOff));
     if (term_text && term_rip) {
         a.mov(rax, term_rip);

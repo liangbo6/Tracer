@@ -85,6 +85,7 @@ NativeBridge::NativeCallFunc NativeBridge::GetOrCreateTrampoline(uint64_t target
 
     static constexpr int kRipOff   = (int)offsetof(VirtualCPU, rip);
     static constexpr int kFlagsOff = (int)offsetof(VirtualCPU, flags);
+    static constexpr int kXmmOff   = (int)offsetof(VirtualCPU, xmm);
 
     auto* rt = static_cast<JitRuntime*>(rt_);
 
@@ -139,6 +140,12 @@ NativeBridge::NativeCallFunc NativeBridge::GetOrCreateTrampoline(uint64_t target
     a.mov(r8,  qword_ptr(r15, (int)VCPU_R8 * 8));
     a.mov(r9,  qword_ptr(r15, (int)VCPU_R9 * 8));
 
+    // Load float arg registers from VirtualCPU
+    a.movups(xmm0, oword_ptr(r15, kXmmOff + 0*16));
+    a.movups(xmm1, oword_ptr(r15, kXmmOff + 1*16));
+    a.movups(xmm2, oword_ptr(r15, kXmmOff + 2*16));
+    a.movups(xmm3, oword_ptr(r15, kXmmOff + 3*16));
+
     // Switch to simulated stack, ensure 16-byte alignment, allocate shadow space
     a.mov(rsp, qword_ptr(r15, (int)VCPU_RSP * 8));
     a.and_(rsp, -16);             // Force 16-byte alignment
@@ -154,6 +161,8 @@ NativeBridge::NativeCallFunc NativeBridge::GetOrCreateTrampoline(uint64_t target
     // Load target address and call
     a.mov(rax, target);
     a.call(rax);
+
+    a.movups(oword_ptr(r15, kXmmOff + 0*16), xmm0);  // save float return value
 
     // Unwind shadow space, store simulated RSP back to VirtualCPU
     a.add(rsp, 0x28);
@@ -214,6 +223,8 @@ bool NativeBridge::HandleCall(VirtualCPU* cpu, uint64_t target_va) {
     if (!trampoline) return false;
 
     trampoline(cpu);
+
+    // After trampoline returns, cpu->rip should be set to the return address
 
     // After trampoline returns, cpu->rip should be set to the return address
     // inside our code range. Continue execution.
