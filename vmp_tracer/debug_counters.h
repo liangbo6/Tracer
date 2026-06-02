@@ -13,7 +13,6 @@ struct DebugCounters {
     uint64_t nb_calls;
     uint64_t nb_exits;
     size_t   peak_cache_size;
-    size_t   peak_jit_compiled;
 };
 
 extern DebugCounters g_dbg;

@@ -20,7 +20,6 @@ void* JITCompiler::Compile(const std::vector<DecodedInstr>& block, uint64_t next
     PatchedBlock pb = CreatePatchedBlock(block, next_rip, cpu, tracing, text_ptrs, raw_code, jrt);
     if (!pb.exec_mem) return nullptr;
     compiled_count_++;
-    DBG_MAX(peak_jit_compiled, compiled_count_);
     return pb.exec_mem;
 }
 
