@@ -15,6 +15,7 @@
 #include "native_bridge.h"
 #include "trace_callback.h"
 #include "trace_buffer.h"
+#include "debug_counters.h"
 #include <cstring>
 #include <cstdio>
 #include <vector>
@@ -75,12 +76,15 @@ bool ExecutionEngine::Execute(VirtualCPU* cpu, const uint8_t* code, size_t code_
             cache_.emplace(cpu->rip,
                 CachedBlock(exec_mem, std::vector<uint8_t>(code + off, code + off + blen),
                             decoded, std::move(texts)));
+            DBG_INC(blocks_compiled);
+            DBG_MAX(peak_cache_size, cache_.size());
         } else {
             const auto& cb = it->second;
-            if (off + cb.code_bytes.size() > code_size) { jit_->ReleaseBlock(cb.exec_mem); cache_.erase(it); continue; }
+            if (off + cb.code_bytes.size() > code_size) { DBG_INC(blocks_evicted); jit_->ReleaseBlock(cb.exec_mem); cache_.erase(it); continue; }
             if (std::memcmp(code + off, cb.code_bytes.data(), cb.code_bytes.size()) != 0) {
-                jit_->ReleaseBlock(cb.exec_mem); cache_.erase(it); continue;
+                DBG_INC(blocks_evicted); jit_->ReleaseBlock(cb.exec_mem); cache_.erase(it); continue;
             }
+            DBG_INC(cache_hits);
             ((void(*)())cb.exec_mem)();
         }
         CheckTraceStart();
@@ -124,12 +128,15 @@ bool ExecutionEngine::ExecutePE(VirtualCPU* cpu) {
             cache_.emplace(cpu->rip,
                 CachedBlock(exec_mem, std::vector<uint8_t>(ptr, ptr + blen),
                             decoded, std::move(texts)));
+            DBG_INC(blocks_compiled);
+            DBG_MAX(peak_cache_size, cache_.size());
         } else {
             const auto& cb = it->second;
-            if (cpu->rip + cb.code_bytes.size() > code_end_) { jit_->ReleaseBlock(cb.exec_mem); cache_.erase(it); continue; }
+            if (cpu->rip + cb.code_bytes.size() > code_end_) { DBG_INC(blocks_evicted); jit_->ReleaseBlock(cb.exec_mem); cache_.erase(it); continue; }
             if (std::memcmp(ptr, cb.code_bytes.data(), cb.code_bytes.size()) != 0) {
-                jit_->ReleaseBlock(cb.exec_mem); cache_.erase(it); continue;
+                DBG_INC(blocks_evicted); jit_->ReleaseBlock(cb.exec_mem); cache_.erase(it); continue;
             }
+            DBG_INC(cache_hits);
             ((void(*)())cb.exec_mem)();
         }
         CheckTraceStart();

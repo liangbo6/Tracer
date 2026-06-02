@@ -11,6 +11,7 @@
 #include "pe_loader.h"
 #include "trace_buffer.h"
 #include "trace_callback.h"
+#include "debug_counters.h"
 
 static void* JitCompile(JITCompiler& jit, const std::vector<DecodedInstr>& block,
                           uint64_t next, VirtualCPU& cpu, const uint8_t* raw) {
@@ -287,10 +288,12 @@ int RunTraceCLI(const char* pe_path, uint64_t entry_rva, uint64_t trace_after, c
     InitTraceBuffer(100000, output);
     SetTracingEnabled(engine.IsTracing());
     SetTraceStartAfter(trace_after);
+    DBG_INIT();
     auto t0 = std::chrono::steady_clock::now();
     bool ok = engine.ExecutePE(&cpu);
     auto t1 = std::chrono::steady_clock::now();
     double sec = std::chrono::duration<double>(t1 - t0).count();
+    DBG_DUMP();
     if (g_trace_buffer) {
         g_trace_buffer->FinalFlush();
         if (!ok) printf("(trace aborted)\n");

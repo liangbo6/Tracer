@@ -27,6 +27,7 @@
 
 #include "native_bridge.h"
 #include "virtual_cpu.h"
+#include "debug_counters.h"
 #include <asmjit/core.h>
 #include <asmjit/x86.h>
 #include <windows.h>
@@ -214,6 +215,7 @@ bool NativeBridge::HandleCall(VirtualCPU* cpu, uint64_t target_va) {
     if (IsInCodeRange(target_va)) return false;
 
     if (IsExitFunc(target_va)) {
+        DBG_INC(nb_exits);
         printf("[Tracer] intercepted exit function at 0x%llx, exit code: %llu\n",
                (unsigned long long)target_va,
                (unsigned long long)cpu->regs[VCPU_RCX]);
@@ -222,6 +224,7 @@ bool NativeBridge::HandleCall(VirtualCPU* cpu, uint64_t target_va) {
     NativeCallFunc trampoline = GetOrCreateTrampoline(target_va);
     if (!trampoline) return false;
 
+    DBG_INC(nb_calls);
     trampoline(cpu);
 
     // After trampoline returns, cpu->rip should be set to the return address
