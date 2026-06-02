@@ -77,9 +77,9 @@ bool ExecutionEngine::Execute(VirtualCPU* cpu, const uint8_t* code, size_t code_
                             decoded, std::move(texts)));
         } else {
             const auto& cb = it->second;
-            if (off + cb.code_bytes.size() > code_size) { cache_.erase(it); continue; }
+            if (off + cb.code_bytes.size() > code_size) { jit_->ReleaseBlock(cb.exec_mem); cache_.erase(it); continue; }
             if (std::memcmp(code + off, cb.code_bytes.data(), cb.code_bytes.size()) != 0) {
-                cache_.erase(it); continue;
+                jit_->ReleaseBlock(cb.exec_mem); cache_.erase(it); continue;
             }
             ((void(*)())cb.exec_mem)();
         }
@@ -126,9 +126,9 @@ bool ExecutionEngine::ExecutePE(VirtualCPU* cpu) {
                             decoded, std::move(texts)));
         } else {
             const auto& cb = it->second;
-            if (cpu->rip + cb.code_bytes.size() > code_end_) { cache_.erase(it); continue; }
+            if (cpu->rip + cb.code_bytes.size() > code_end_) { jit_->ReleaseBlock(cb.exec_mem); cache_.erase(it); continue; }
             if (std::memcmp(ptr, cb.code_bytes.data(), cb.code_bytes.size()) != 0) {
-                cache_.erase(it); continue;
+                jit_->ReleaseBlock(cb.exec_mem); cache_.erase(it); continue;
             }
             ((void(*)())cb.exec_mem)();
         }

@@ -14,6 +14,8 @@ public:
                   VirtualCPU* cpu, const char* const* text_ptrs,
                   size_t code_bytes_len, bool tracing, const uint8_t* raw_code);
 
+    void ReleaseBlock(void* exec_mem);
+
     size_t GetCompiledCount() const { return compiled_count_; }
 
 private:

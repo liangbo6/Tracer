@@ -21,3 +21,8 @@ void* JITCompiler::Compile(const std::vector<DecodedInstr>& block, uint64_t next
     compiled_count_++;
     return pb.exec_mem;
 }
+
+void JITCompiler::ReleaseBlock(void* exec_mem) {
+    auto* jrt = static_cast<asmjit::JitRuntime*>(rt_);
+    jrt->release(exec_mem);
+}
